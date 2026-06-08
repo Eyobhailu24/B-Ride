@@ -1,0 +1,10 @@
+{
+  "name": "bishoftu-ride",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "dev:backend": "pnpm --filter backend dev",
+    "dev:mobile": "pnpm --filter mobile start",
+    "dev:admin": "pnpm --filter admin dev"
+  }
+}
