@@ -6,11 +6,18 @@ export type TripStatus =
   | 'completed'
   | 'cancelled'
 
+export type RouteGeometry = {
+  type: 'LineString'
+  // OSRM GeoJSON line geometry: [lng, lat]
+  coordinates: [number, number][]
+}
+
 export type Trip = {
   id: string
   riderId: string
   driverId: string | null
   status: TripStatus
+  serviceTier: 'basic' | 'economy' | 'premium'
   pickupLat: number
   pickupLng: number
   pickupAddress: string | null
@@ -20,6 +27,7 @@ export type Trip = {
   distanceKm: number | null
   durationMin: number | null
   fare: number | null
+  routePolyline: RouteGeometry | null
   paymentMethod: 'cash' | 'telebirr' | 'card'
   paymentStatus: 'pending' | 'paid'
   createdAt: string

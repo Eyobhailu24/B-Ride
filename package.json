@@ -5,6 +5,8 @@
   "scripts": {
     "dev:backend": "pnpm --filter backend dev",
     "dev:mobile": "pnpm --filter mobile start",
+    "dev:mobile:lan": "pnpm --filter mobile exec expo start --lan",
+    "dev:mobile:tunnel": "pnpm --filter mobile exec expo start --tunnel",
     "dev:admin": "pnpm --filter admin dev"
   }
 }

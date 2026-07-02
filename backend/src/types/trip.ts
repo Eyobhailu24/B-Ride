@@ -1,3 +1,6 @@
+import type { RouteGeometry } from '../services/osrm.js'
+import type { ServiceTier } from './service-tier.js'
+
 export type TripStatus =
   | 'requested'
   | 'accepted'
@@ -11,6 +14,7 @@ export type Trip = {
   riderId: string
   driverId: string | null
   status: TripStatus
+  serviceTier: ServiceTier
   pickupLat: number
   pickupLng: number
   pickupAddress: string | null
@@ -20,8 +24,16 @@ export type Trip = {
   distanceKm: number | null
   durationMin: number | null
   fare: number | null
+  routePolyline: RouteGeometry | null
   paymentMethod: 'cash' | 'telebirr' | 'card'
   paymentStatus: 'pending' | 'paid'
   createdAt: string
   completedAt: string | null
+}
+
+export type TripRequestedPayload = {
+  trip: Trip
+  polyline: RouteGeometry
+  expiresAt: string
+  offerSeconds: number
 }
