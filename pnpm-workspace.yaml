@@ -8,3 +8,10 @@ allowBuilds:
   protobufjs: false
   sharp: false
   unrs-resolver: false
+packageExtensions:
+  # react-native-worklets@0.10.1 requires @babel/traverse in its Babel plugin
+  # but does not declare it, so pnpm's strict layout hides it and Metro fails
+  # to construct its transformer. Declare it on their behalf.
+  react-native-worklets:
+    dependencies:
+      '@babel/traverse': ^7.29.0

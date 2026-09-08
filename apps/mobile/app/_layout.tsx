@@ -1,8 +1,13 @@
+import '../global.css'
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Stack } from 'expo-router'
+import { StatusBar } from 'expo-status-bar'
 import { useEffect } from 'react'
-import { useAuthStore } from '../store/auth-store'
+import { GestureHandlerRootView } from 'react-native-gesture-handler'
+import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { useSocket } from '../hooks/use-socket'
+import { useAuthStore } from '../store/auth-store'
 
 const queryClient = new QueryClient()
 
@@ -28,8 +33,13 @@ function RootProviders(): React.JSX.Element {
 
 export default function RootLayout(): React.JSX.Element {
   return (
-    <QueryClientProvider client={queryClient}>
-      <RootProviders />
-    </QueryClientProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <QueryClientProvider client={queryClient}>
+          <StatusBar style="dark" />
+          <RootProviders />
+        </QueryClientProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   )
 }

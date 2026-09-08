@@ -52,7 +52,10 @@ Drivers have a **physical vehicle type** (`bajaj` | `taxi` | `car`) and an admin
 | OTP / SMS | AfroMessage (primary) | Ethiopian phone numbers (+251). Falls back to terminal log if `AFROMESSAGE_API_KEY` is unset. |
 | State management | Zustand | Mobile only |
 | Data fetching | React Query (TanStack Query) | Mobile only |
-| Styling (mobile) | NativeWind | Tailwind classes in React Native |
+| Styling (mobile) | NativeWind | Tailwind classes in React Native. NativeWind 4.x requires Tailwind **v3** — `apps/mobile` pins `tailwindcss@^3.4`, while `apps/admin` stays on Tailwind v4. |
+| Animation (mobile) | react-native-reanimated | UI-thread animations. v4 needs `react-native-worklets`, whose Babel plugin must be **last** in `babel.config.js`. |
+| Gestures (mobile) | react-native-gesture-handler | Draggable bottom sheets. Root must be wrapped in `GestureHandlerRootView`. |
+| Icons (mobile) | @expo/vector-icons | Ships inside `expo`; no separate install. |
 | Admin dashboard | Next.js 14 + Tailwind | App Router |
 | Language | TypeScript (strict mode) | Everywhere, no plain JS files |
 | Runtime | Node.js | Backend. Use `node` with pnpm only |
