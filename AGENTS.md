@@ -55,7 +55,7 @@ Drivers have a **physical vehicle type** (`bajaj` | `taxi` | `car`) and an admin
 | Styling (mobile) | NativeWind | Tailwind classes in React Native. NativeWind 4.x requires Tailwind **v3** — `apps/mobile` pins `tailwindcss@^3.4`, while `apps/admin` stays on Tailwind v4. |
 | Animation (mobile) | react-native-reanimated | UI-thread animations. v4 needs `react-native-worklets`, whose Babel plugin must be **last** in `babel.config.js`. |
 | Gestures (mobile) | react-native-gesture-handler | Draggable bottom sheets. Root must be wrapped in `GestureHandlerRootView`. |
-| Icons (mobile) | @expo/vector-icons | Ships inside `expo`; no separate install. |
+| Icons (mobile) | @expo/vector-icons | Ionicons set. Must be a **direct** dependency — pnpm's strict layout hides it when it is only nested inside `expo`. |
 | Admin dashboard | Next.js 14 + Tailwind | App Router |
 | Language | TypeScript (strict mode) | Everywhere, no plain JS files |
 | Runtime | Node.js | Backend. Use `node` with pnpm only |
@@ -327,6 +327,23 @@ export async function getRoute(
 - Middleware reads `Authorization: Bearer <token>` header.
 - Never store tokens in the database — use Redis for session invalidation if needed.
 
+**Login and signup are separate flows.** Both `/auth/otp/request` and
+`/auth/otp/verify` take a `mode` of `login` or `signup`, defaulting to `login`:
+
+- `login` requires the phone to already exist — an unknown number returns `404`
+  and **no account is ever created**. Verifying never inserts a user.
+- `signup` requires the phone to be new (`409` otherwise) and requires `name`.
+  `role` is left at its `rider` default; drivers are promoted later by
+  `POST /drivers/profile`.
+- The `name` check runs *before* the OTP is consumed, so a rejected signup does
+  not burn the one-shot code.
+- `/auth/otp/request` is rate limited per phone (`OTP_REQUEST_LIMIT` per
+  `OTP_REQUEST_WINDOW_SECONDS`), returning `429` once exhausted.
+
+The default of `login` is deliberate: it means a caller that omits `mode`
+cannot silently create an account. The previous behaviour created a rider row
+for any valid phone, including numbers typed into the admin dashboard's login.
+
 ### OTP delivery logic
 
 Always follow this priority order in `src/services/sms.ts`:
@@ -385,8 +402,8 @@ Validate every request body with Zod in route handlers. Protected routes require
 
 | Method | Path | Auth | Body | Response |
 |---|---|---|---|---|
-| POST | `/auth/otp/request` | No | `{ phone: string }` — E.164, e.g. `+251911234567` | `{ message: "OTP sent" }` |
-| POST | `/auth/otp/verify` | No | `{ phone: string, code: string }` — 6 digits | `{ accessToken, refreshToken, user: { id, phone, name, role } }` |
+| POST | `/auth/otp/request` | No | `{ phone: string, mode?: 'login' \| 'signup' }` — E.164, e.g. `+251911234567`. `mode` defaults to `login` | `{ message: "OTP sent" }` |
+| POST | `/auth/otp/verify` | No | `{ phone: string, code: string, mode?: 'login' \| 'signup', name?: string }` — 6-digit code; `name` required when `mode` is `signup` | `{ accessToken, refreshToken, user: { id, phone, name, role } }` |
 | POST | `/auth/refresh` | No | `{ refreshToken: string }` | `{ accessToken, refreshToken }` |
 
 **Trips** (`/trips`) — rider or driver JWT; role checks enforced per action
