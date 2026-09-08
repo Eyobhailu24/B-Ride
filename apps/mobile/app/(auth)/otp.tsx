@@ -1,113 +1,117 @@
 import { router, useLocalSearchParams } from 'expo-router'
-import { useState } from 'react'
-import {
-  KeyboardAvoidingView,
-  Platform,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native'
-import { PrimaryButton } from '../../components/PrimaryButton'
+import { useEffect, useState } from 'react'
+import { Pressable, Text, View } from 'react-native'
+import { AuthHeader } from '../../components/ui/AuthHeader'
+import { Button, ErrorText, OtpInput, Screen } from '../../components/ui'
 import { useI18n } from '../../hooks/use-i18n'
-import { apiRequest } from '../../lib/api'
+import { ApiError } from '../../lib/api'
+import { requestOtp, verifyOtp, type AuthMode } from '../../lib/auth-api'
 import { useAuthStore } from '../../store/auth-store'
-import type { AuthResponse } from '../../types/user'
+
+const RESEND_SECONDS = 30
 
 export default function OtpScreen(): React.JSX.Element {
-  const { phone } = useLocalSearchParams<{ phone: string }>()
   const { t } = useI18n()
+  const params = useLocalSearchParams<{ phone: string; mode: string; name?: string }>()
   const setAuth = useAuthStore((state) => state.setAuth)
+
+  const phone = params.phone ?? ''
+  const mode: AuthMode = params.mode === 'signup' ? 'signup' : 'login'
+
   const [code, setCode] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const [secondsLeft, setSecondsLeft] = useState(RESEND_SECONDS)
+
+  useEffect(() => {
+    if (secondsLeft <= 0) {
+      return
+    }
+
+    const timer = setTimeout(() => { setSecondsLeft((current) => current - 1) }, 1000)
+    return () => { clearTimeout(timer) }
+  }, [secondsLeft])
 
   const handleVerify = async (): Promise<void> => {
     setError(null)
 
-    if (!phone || !/^[0-9]{6}$/.test(code)) {
+    if (!/^[0-9]{6}$/.test(code)) {
       setError(t('invalidOtp'))
       return
     }
 
     try {
       setLoading(true)
-      const response = await apiRequest<AuthResponse>('/auth/otp/verify', {
-        method: 'POST',
-        body: JSON.stringify({ phone, code }),
-      })
-
+      const response = await verifyOtp(phone, code, mode, params.name)
       await setAuth(response.accessToken, response.refreshToken, response.user)
       router.replace('/')
     } catch (verifyError) {
-      setError(verifyError instanceof Error ? verifyError.message : t('invalidOtp'))
+      setError(verifyError instanceof Error ? verifyError.message : t('verifying'))
     } finally {
       setLoading(false)
     }
   }
 
+  const handleResend = async (): Promise<void> => {
+    setError(null)
+
+    try {
+      await requestOtp(phone, mode)
+      setSecondsLeft(RESEND_SECONDS)
+      setCode('')
+    } catch (resendError) {
+      if (resendError instanceof ApiError && resendError.status === 429) {
+        setError(t('tooManyRequests'))
+        return
+      }
+
+      setError(resendError instanceof Error ? resendError.message : t('sending'))
+    }
+  }
+
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <View style={styles.content}>
-        <Text style={styles.title}>{t('verifyOtp')}</Text>
-        <Text style={styles.subtitle}>{t('sentTo', { phone: phone ?? '' })}</Text>
-
-        <TextInput
-          style={styles.input}
-          keyboardType="number-pad"
-          maxLength={6}
-          placeholder="123456"
-          value={code}
-          onChangeText={setCode}
-        />
-
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-
-        <PrimaryButton
-          label={loading ? t('verifying') : t('verify')}
+    <Screen
+      footer={
+        <Button
+          label={t('verify')}
+          size="lg"
+          loading={loading}
+          disabled={code.length !== 6}
           onPress={() => { void handleVerify() }}
-          disabled={loading}
         />
+      }
+    >
+      <AuthHeader
+        title={t('verifyOtp')}
+        subtitle={t('sentTo', { phone })}
+        onBack={() => { router.back() }}
+      />
+
+      <View className="gap-5">
+        <OtpInput value={code} onChangeText={setCode} error={error ? '' : null} />
+
+        <ErrorText message={error} />
+
+        <View className="flex-row items-center gap-4">
+          {secondsLeft > 0 ? (
+            <Text className="text-[14px] text-muted">
+              {t('resendIn', { seconds: String(secondsLeft) })}
+            </Text>
+          ) : (
+            <Pressable accessibilityRole="button" onPress={() => { void handleResend() }}>
+              <Text className="text-[14px] font-semibold text-ink underline">
+                {t('resendCode')}
+              </Text>
+            </Pressable>
+          )}
+
+          <Pressable accessibilityRole="button" onPress={() => { router.back() }}>
+            <Text className="text-[14px] font-semibold text-muted underline">
+              {t('changeNumber')}
+            </Text>
+          </Pressable>
+        </View>
       </View>
-    </KeyboardAvoidingView>
+    </Screen>
   )
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F8FAFC',
-  },
-  content: {
-    flex: 1,
-    padding: 24,
-    justifyContent: 'center',
-    gap: 16,
-  },
-  title: {
-    fontSize: 24,
-    fontWeight: '700',
-    color: '#0F172A',
-  },
-  subtitle: {
-    fontSize: 15,
-    color: '#475569',
-  },
-  input: {
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 24,
-    letterSpacing: 8,
-    textAlign: 'center',
-    backgroundColor: '#FFFFFF',
-  },
-  error: {
-    color: '#DC2626',
-  },
-})

@@ -1,3 +1,4 @@
+export { AuthHeader } from './AuthHeader'
 export { Avatar, Rating } from './Avatar'
 export { BottomSheet } from './BottomSheet'
 export { Button } from './Button'
