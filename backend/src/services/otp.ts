@@ -1,4 +1,10 @@
-import { OTP_KEY_PREFIX, OTP_TTL_SECONDS } from '../lib/constants.js'
+import {
+  OTP_KEY_PREFIX,
+  OTP_RATE_KEY_PREFIX,
+  OTP_REQUEST_LIMIT,
+  OTP_REQUEST_WINDOW_SECONDS,
+  OTP_TTL_SECONDS,
+} from '../lib/constants.js'
 import { redis } from '../lib/redis.js'
 import { sendOtp } from './sms.js'
 
@@ -19,6 +25,22 @@ export async function verifyOtp(phone: string, code: string): Promise<boolean> {
 
   await redis.del(`${OTP_KEY_PREFIX}${phone}`)
   return true
+}
+
+/**
+ * Fixed-window quota per phone. Returns false once the caller has exhausted
+ * OTP_REQUEST_LIMIT sends inside the window, so a number cannot be used to
+ * pump SMS or to brute-force codes by continually reissuing them.
+ */
+export async function consumeOtpRequestQuota(phone: string): Promise<boolean> {
+  const key = `${OTP_RATE_KEY_PREFIX}${phone}`
+  const count = await redis.incr(key)
+
+  if (count === 1) {
+    await redis.expire(key, OTP_REQUEST_WINDOW_SECONDS)
+  }
+
+  return count <= OTP_REQUEST_LIMIT
 }
 
 export async function requestOtp(phone: string): Promise<void> {

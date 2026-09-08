@@ -2,7 +2,11 @@ export const OTP_TTL_SECONDS = 300
 export const SESSION_TTL_SECONDS = 86400
 export const DRIVER_LOC_TTL_SECONDS = 30
 
+export const OTP_REQUEST_LIMIT = 5
+export const OTP_REQUEST_WINDOW_SECONDS = 3600
+
 export const OTP_KEY_PREFIX = 'otp:'
+export const OTP_RATE_KEY_PREFIX = 'otp:rate:'
 export const SESSION_KEY_PREFIX = 'session:'
 export const DRIVER_LOC_KEY_PREFIX = 'driver:loc:'
 export const DRIVER_ONLINE_KEY = 'driver:online'

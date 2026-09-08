@@ -33,6 +33,15 @@ export async function saveAuth(
   await SecureStore.setItemAsync(USER_KEY, JSON.stringify(user))
 }
 
+/** Used by the refresh interceptor, which rotates tokens but not the user. */
+export async function saveTokens(
+  accessToken: string,
+  refreshToken: string,
+): Promise<void> {
+  await SecureStore.setItemAsync(ACCESS_TOKEN_KEY, accessToken)
+  await SecureStore.setItemAsync(REFRESH_TOKEN_KEY, refreshToken)
+}
+
 export async function clearAuth(): Promise<void> {
   await SecureStore.deleteItemAsync(ACCESS_TOKEN_KEY)
   await SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY)

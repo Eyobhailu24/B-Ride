@@ -1,56 +1,54 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { Pressable, Text, View } from 'react-native'
 import { useI18n } from '../hooks/use-i18n'
 
-export function LanguageToggle(): React.JSX.Element {
-  const { locale, setLocale, t } = useI18n()
+type LanguageToggleProps = {
+  /** 'dark' renders for a dark background, e.g. the welcome screen. */
+  tone?: 'light' | 'dark'
+}
+
+export function LanguageToggle({ tone = 'light' }: LanguageToggleProps): React.JSX.Element {
+  const { locale, setLocale } = useI18n()
+  const isDark = tone === 'dark'
+
+  const options = [
+    { value: 'am' as const, label: 'አማርኛ' },
+    { value: 'en' as const, label: 'English' },
+  ]
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.label}>{t('language')}</Text>
-      <View style={styles.row}>
-        <Pressable
-          style={[styles.button, locale === 'am' ? styles.active : null]}
-          onPress={() => { setLocale('am') }}
-        >
-          <Text style={styles.buttonText}>{t('amharic')}</Text>
-        </Pressable>
-        <Pressable
-          style={[styles.button, locale === 'en' ? styles.active : null]}
-          onPress={() => { setLocale('en') }}
-        >
-          <Text style={styles.buttonText}>{t('english')}</Text>
-        </Pressable>
-      </View>
+    <View
+      className={[
+        'flex-row rounded-full p-1',
+        isDark ? 'bg-white/10' : 'bg-surface-sunken',
+      ].join(' ')}
+    >
+      {options.map((option) => {
+        const isActive = locale === option.value
+
+        return (
+          <Pressable
+            key={option.value}
+            accessibilityRole="button"
+            accessibilityState={{ selected: isActive }}
+            onPress={() => { setLocale(option.value) }}
+            className={[
+              'rounded-full px-3.5 py-1.5',
+              isActive ? (isDark ? 'bg-white' : 'bg-surface') : '',
+            ].join(' ')}
+          >
+            <Text
+              className={[
+                'text-[13px] font-semibold',
+                isActive
+                  ? (isDark ? 'text-ink' : 'text-ink')
+                  : (isDark ? 'text-white/70' : 'text-muted'),
+              ].join(' ')}
+            >
+              {option.label}
+            </Text>
+          </Pressable>
+        )
+      })}
     </View>
   )
 }
-
-const styles = StyleSheet.create({
-  container: {
-    gap: 8,
-  },
-  label: {
-    color: '#475569',
-    fontSize: 14,
-  },
-  row: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  button: {
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    backgroundColor: '#FFFFFF',
-  },
-  active: {
-    backgroundColor: '#DCFCE7',
-    borderColor: '#15803D',
-  },
-  buttonText: {
-    color: '#0F172A',
-    fontWeight: '600',
-  },
-})
