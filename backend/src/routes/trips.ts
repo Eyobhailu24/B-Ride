@@ -8,7 +8,7 @@ import { authMiddleware, type AuthVariables } from '../middleware/auth.js'
 import { requireRole } from '../middleware/role.js'
 import { parseJsonBody } from '../middleware/validate.js'
 import { calculateAllTierFares, calculateFare } from '../services/fare.js'
-import { getRoute } from '../services/osrm.js'
+import { getRoute, NoRouteError, OsrmUnavailableError } from '../services/osrm.js'
 import { cancelTripWithNotify, createTripAndMatch } from '../services/trip-lifecycle.js'
 import { SERVICE_TIERS } from '../types/service-tier.js'
 
@@ -73,7 +73,15 @@ tripRoutes.post('/quote', requireRole('rider'), async (c) => {
   } catch (error) {
     console.error('[routes:trips:quote]', error)
 
-    if (error instanceof Error && error.message.startsWith('OSRM')) {
+    // Unroutable coordinates are the caller's input, not an outage.
+    if (error instanceof NoRouteError) {
+      return c.json(
+        { message: 'No drivable route between these locations. Check the pickup and destination.' },
+        422,
+      )
+    }
+
+    if (error instanceof OsrmUnavailableError) {
       return c.json({ message: 'Routing service unavailable' }, 503)
     }
 
@@ -119,7 +127,15 @@ tripRoutes.post('/', requireRole('rider'), async (c) => {
   } catch (error) {
     console.error('[routes:trips:create]', error)
 
-    if (error instanceof Error && error.message.startsWith('OSRM')) {
+    // Unroutable coordinates are the caller's input, not an outage.
+    if (error instanceof NoRouteError) {
+      return c.json(
+        { message: 'No drivable route between these locations. Check the pickup and destination.' },
+        422,
+      )
+    }
+
+    if (error instanceof OsrmUnavailableError) {
       return c.json({ message: 'Routing service unavailable' }, 503)
     }
 
