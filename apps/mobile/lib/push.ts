@@ -1,16 +1,13 @@
+import { isRunningInExpoGo } from 'expo'
 import * as Device from 'expo-device'
-import Constants from 'expo-constants'
-import * as Notifications from 'expo-notifications'
 import { Platform } from 'react-native'
 import { apiRequest } from './api'
 
+type NotificationsModule = typeof import('expo-notifications')
+
 let isNotificationHandlerConfigured = false
 
-function isExpoGo(): boolean {
-  return Constants.executionEnvironment === 'storeClient' || Constants.appOwnership === 'expo'
-}
-
-function configureNotificationHandler(): void {
+function configureNotificationHandler(Notifications: NotificationsModule): void {
   if (isNotificationHandlerConfigured) {
     return
   }
@@ -30,8 +27,10 @@ function configureNotificationHandler(): void {
 
 export async function registerPushToken(): Promise<void> {
   try {
-    // Expo Go on Android does not support remote push APIs.
-    if (isExpoGo()) {
+    // Remote push was removed from Expo Go in SDK 53. expo-notifications
+    // registers a push token listener at module scope, which throws on Android
+    // the moment it is imported, so bail out before the import is evaluated.
+    if (isRunningInExpoGo()) {
       return
     }
 
@@ -39,7 +38,9 @@ export async function registerPushToken(): Promise<void> {
       return
     }
 
-    configureNotificationHandler()
+    const Notifications = await import('expo-notifications')
+
+    configureNotificationHandler(Notifications)
 
     const { status: existingStatus } = await Notifications.getPermissionsAsync()
     let finalStatus = existingStatus
@@ -67,9 +68,6 @@ export async function registerPushToken(): Promise<void> {
       body: JSON.stringify({ fcmToken: token.data }),
     })
   } catch (error) {
-    if (error instanceof Error && error.message.includes('removed from Expo Go')) {
-      return
-    }
     console.error('[push:registerPushToken]', error)
   }
 }
