@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(foreach \\($p in 3000,3001,8081,8082,8083,8084,8085\\) { $c = Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1; if \\($c\\) { $proc = Get-CimInstance Win32_Process -Filter \"ProcessId=$\\($c.OwningProcess\\)\" -ErrorAction SilentlyContinue; $ps = Get-Process -Id $c.OwningProcess -ErrorAction SilentlyContinue; $cmd = if \\($proc.CommandLine\\) { $proc.CommandLine.Substring\\(0,[Math]::Min\\(95,$proc.CommandLine.Length\\)\\) } else { '' }; \"port $p  PID $\\($c.OwningProcess\\)  started $\\($ps.StartTime\\)`n    $cmd\" } else { \"port $p  free\" } })",
+      "PowerShell($c = Get-NetTCPConnection -LocalPort 8084 -State Listen -ErrorAction SilentlyContinue; if \\($c\\) { foreach \\($x in $c\\) { taskkill /PID $x.OwningProcess /T /F 2>&1 | Out-Null; \"killed PID $\\($x.OwningProcess\\) on 8084\" } } else { \"8084 already free\" }; Start-Sleep 3; \"--- remaining B-Ride node processes ---\"; Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -match 'B-Ride' } | ForEach-Object { $ps = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; \"PID $\\($_.ProcessId\\)  started $\\($ps.StartTime\\)  $\\($_.CommandLine.Substring\\(0,[Math]::Min\\(70,$_.CommandLine.Length\\)\\)\\)\" })",
+      "PowerShell(\"--- listening ports ---\"; foreach \\($p in 3000,3001,8081,8082,8083,8084,8085\\) { $c = Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1; if \\($c\\) { \"  $p  in use \\(PID $\\($c.OwningProcess\\)\\)\" } else { \"  $p  free\" } }; \"--- docker ---\"; docker ps --format \"  {{.Names}}  {{.Status}}\")"
+    ]
+  }
+}
