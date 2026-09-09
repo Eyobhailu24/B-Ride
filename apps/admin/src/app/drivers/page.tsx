@@ -1,109 +1,142 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { AdminShell } from '../../components/AdminShell'
-import { apiRequest } from '../../lib/api'
+import { AppShell } from '../../components/AppShell'
+import {
+  Badge,
+  Button,
+  EmptyState,
+  ErrorNotice,
+  Select,
+  Skeleton,
+  Table,
+} from '../../components/ui'
+import { approveDriver, loadPendingDrivers } from '../../lib/auth'
 import type { PendingDriver } from '../../types/admin'
-
-type PendingDriversResponse = {
-  drivers: PendingDriver[]
-}
 
 type ServiceTier = 'basic' | 'economy' | 'premium'
 
-const SERVICE_TIERS: ServiceTier[] = ['basic', 'economy', 'premium']
+const TIER_OPTIONS: { value: ServiceTier; label: string }[] = [
+  { value: 'basic', label: 'Basic' },
+  { value: 'economy', label: 'Economy' },
+  { value: 'premium', label: 'Premium' },
+]
 
 export default function DriversPage(): React.JSX.Element {
   const [drivers, setDrivers] = useState<PendingDriver[]>([])
+  const [tiers, setTiers] = useState<Record<string, ServiceTier>>({})
   const [error, setError] = useState<string | null>(null)
-  const [loadingId, setLoadingId] = useState<string | null>(null)
-  const [selectedTiers, setSelectedTiers] = useState<Record<string, ServiceTier>>({})
-
-  const loadDrivers = async (): Promise<void> => {
-    const response = await apiRequest<PendingDriversResponse>('/admin/drivers/pending')
-    setDrivers(response.drivers)
-  }
+  const [notice, setNotice] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [approvingId, setApprovingId] = useState<string | null>(null)
 
   useEffect(() => {
-    void loadDrivers().catch((loadError: unknown) => {
-      setError(loadError instanceof Error ? loadError.message : 'Failed to load drivers')
-    })
+    let cancelled = false
+
+    void (async (): Promise<void> => {
+      try {
+        const next = await loadPendingDrivers()
+
+        if (cancelled) {
+          return
+        }
+
+        setDrivers(next)
+        setError(null)
+      } catch (loadError) {
+        if (!cancelled) {
+          setError(loadError instanceof Error ? loadError.message : 'Failed to load drivers')
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false)
+        }
+      }
+    })()
+
+    return () => { cancelled = true }
   }, [])
 
-  const approveDriver = async (driverId: string): Promise<void> => {
-    const serviceTier = selectedTiers[driverId] ?? 'basic'
+  const handleApprove = async (driver: PendingDriver): Promise<void> => {
+    setError(null)
+    setNotice(null)
+    setApprovingId(driver.id)
 
     try {
-      setLoadingId(driverId)
-      await apiRequest(`/admin/drivers/${driverId}/approve`, {
-        method: 'POST',
-        body: JSON.stringify({ serviceTier }),
-      })
-      setDrivers((current) => current.filter((driver) => driver.id !== driverId))
+      // The route takes the driver_profiles id, not the user id.
+      await approveDriver(driver.id, tiers[driver.id] ?? 'basic')
+      setDrivers((current) => current.filter((item) => item.id !== driver.id))
+      setNotice(`Approved ${driver.name ?? driver.phone}`)
     } catch (approveError) {
       setError(approveError instanceof Error ? approveError.message : 'Failed to approve driver')
     } finally {
-      setLoadingId(null)
+      setApprovingId(null)
     }
   }
 
   return (
-    <AdminShell title="Pending drivers">
-      {error ? <p className="mb-4 text-red-400">{error}</p> : null}
+    <AppShell title="Drivers" description="Pending vehicle approvals">
+      <ErrorNotice message={error} />
 
-      {drivers.length === 0 ? (
-        <p className="text-slate-400">No pending driver approvals</p>
-      ) : (
-        <div className="space-y-4">
-          {drivers.map((driver) => (
-            <div
-              key={driver.id}
-              className="flex flex-col gap-4 rounded-2xl border border-slate-800 bg-slate-900 p-5 md:flex-row md:items-center md:justify-between"
-            >
-              <div>
-                <p className="text-lg font-semibold">{driver.name ?? 'Unnamed driver'}</p>
-                <p className="text-sm text-slate-400">{driver.phone}</p>
-                <p className="mt-2 text-sm">
-                  {driver.vehicleType} · {driver.plateNumber}
-                </p>
-                {driver.vehicleMake || driver.vehicleModel || driver.vehicleColor ? (
-                  <p className="text-sm text-slate-400">
-                    {[driver.vehicleMake, driver.vehicleModel, driver.vehicleColor]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </p>
-                ) : null}
-              </div>
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                <select
-                  className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
-                  value={selectedTiers[driver.id] ?? 'basic'}
-                  onChange={(event) => {
-                    setSelectedTiers((current) => ({
-                      ...current,
-                      [driver.id]: event.target.value as ServiceTier,
-                    }))
-                  }}
-                >
-                  {SERVICE_TIERS.map((tier) => (
-                    <option key={tier} value={tier}>
-                      {tier}
-                    </option>
-                  ))}
-                </select>
-                <button
-                type="button"
-                className="rounded-xl bg-emerald-600 px-4 py-3 font-semibold hover:bg-emerald-500 disabled:opacity-50"
-                disabled={loadingId === driver.id}
-                onClick={() => { void approveDriver(driver.id) }}
-              >
-                {loadingId === driver.id ? 'Approving...' : 'Approve'}
-              </button>
-              </div>
-            </div>
-          ))}
+      {notice ? (
+        <div className="mb-4 rounded-xl bg-brand-soft px-4 py-3 text-sm text-brand">
+          {notice}
         </div>
-      )}
-    </AdminShell>
+      ) : null}
+
+      {loading ? (
+        <div className="flex flex-col gap-2">
+          <Skeleton className="h-14 w-full" />
+          <Skeleton className="h-14 w-full" />
+          <Skeleton className="h-14 w-full" />
+        </div>
+      ) : null}
+
+      {!loading && drivers.length === 0 ? (
+        <EmptyState
+          title="No drivers awaiting approval"
+          description="New vehicle registrations will appear here."
+        />
+      ) : null}
+
+      {!loading && drivers.length > 0 ? (
+        <Table headers={['Driver', 'Vehicle', 'Plate', 'Tier', '']}>
+          {drivers.map((driver) => (
+            <tr key={driver.id} className="border-b border-line last:border-0">
+              <td className="px-4 py-3">
+                <p className="font-semibold">{driver.name ?? 'Unnamed'}</p>
+                <p className="text-muted">{driver.phone.replace('+251', '0')}</p>
+              </td>
+              <td className="px-4 py-3">
+                <Badge label={driver.vehicleType} />
+                <p className="mt-1 text-muted">
+                  {[driver.vehicleMake, driver.vehicleModel, driver.vehicleColor]
+                    .filter(Boolean)
+                    .join(' · ') || '—'}
+                </p>
+              </td>
+              <td className="px-4 py-3 font-mono">{driver.plateNumber}</td>
+              <td className="px-4 py-3">
+                <Select
+                  value={tiers[driver.id] ?? 'basic'}
+                  onChange={(value) => {
+                    setTiers((current) => ({ ...current, [driver.id]: value }))
+                  }}
+                  options={TIER_OPTIONS}
+                />
+              </td>
+              <td className="px-4 py-3 text-right">
+                <Button
+                  label="Approve"
+                  size="sm"
+                  loading={approvingId === driver.id}
+                  onClick={() => { void handleApprove(driver) }}
+                />
+              </td>
+            </tr>
+          ))}
+        </Table>
+      ) : null}
+    </AppShell>
   )
 }
