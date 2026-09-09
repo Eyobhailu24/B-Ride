@@ -1,130 +1,139 @@
-import { useEffect, useState } from 'react'
-import { StyleSheet, Text, View } from 'react-native'
-import { ConnectionBanner } from '../../components/ConnectionBanner'
-import { PrimaryButton } from '../../components/PrimaryButton'
+import { Ionicons } from '@expo/vector-icons'
+import { useFocusEffect } from 'expo-router'
+import { useCallback, useState } from 'react'
+import { Text, View } from 'react-native'
+import Animated, { FadeIn } from 'react-native-reanimated'
+import {
+  Card,
+  ErrorText,
+  Screen,
+  SegmentedControl,
+  Skeleton,
+} from '../../components/ui'
 import { useI18n } from '../../hooks/use-i18n'
 import { apiRequest } from '../../lib/api'
+
+type Period = 'today' | 'week' | 'month'
 
 type EarningsResponse = {
   totalEtb: number
   tripCount: number
 }
 
-function startOfDaysAgo(days: number): string {
-  const date = new Date()
-  date.setDate(date.getDate() - days)
-  date.setHours(0, 0, 0, 0)
-  return date.toISOString()
-}
+/** Inclusive start of the selected period, in local time. */
+function rangeFor(period: Period): { from: string; to: string } {
+  const now = new Date()
+  const from = new Date(now)
 
-function endOfToday(): string {
-  const date = new Date()
-  date.setHours(23, 59, 59, 999)
-  return date.toISOString()
+  from.setHours(0, 0, 0, 0)
+
+  if (period === 'week') {
+    from.setDate(from.getDate() - 6)
+  }
+
+  if (period === 'month') {
+    from.setDate(from.getDate() - 29)
+  }
+
+  return { from: from.toISOString(), to: now.toISOString() }
 }
 
 export default function DriverEarningsScreen(): React.JSX.Element {
   const { t } = useI18n()
-  const [totalEtb, setTotalEtb] = useState(0)
-  const [tripCount, setTripCount] = useState(0)
+  const [period, setPeriod] = useState<Period>('today')
+  const [earnings, setEarnings] = useState<EarningsResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
 
-  const loadEarnings = async (): Promise<void> => {
+  const load = useCallback(async (isRefresh: boolean): Promise<void> => {
+    setError(null)
+
+    if (isRefresh) {
+      setRefreshing(true)
+    }
+
     try {
-      setLoading(true)
-      setError(null)
-
-      const from = startOfDaysAgo(7)
-      const to = endOfToday()
-      const response = await apiRequest<EarningsResponse>(
-        `/drivers/earnings?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
-      )
-
-      setTotalEtb(response.totalEtb)
-      setTripCount(response.tripCount)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t('failedToLoadEarnings'))
+      const { from, to } = rangeFor(period)
+      const query = `?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`
+      setEarnings(await apiRequest<EarningsResponse>(`/drivers/earnings${query}`))
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : t('failedToLoadEarnings'))
     } finally {
       setLoading(false)
+      setRefreshing(false)
     }
-  }
+  }, [period, t])
 
-  useEffect(() => {
-    void loadEarnings()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  useFocusEffect(
+    useCallback(() => {
+      setLoading(true)
+      void load(false)
+    }, [load]),
+  )
 
   return (
-    <View style={styles.container}>
-      <ConnectionBanner />
+    <Screen refreshing={refreshing} onRefresh={() => { void load(true) }}>
+      <Text className="pb-4 pt-2 text-title font-black text-ink">{t('earnings')}</Text>
 
-      <View style={styles.panel}>
-        <Text style={styles.heading}>{t('earnings')}</Text>
-        <Text style={styles.subtitle}>{t('lastSevenDays')}</Text>
-
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-
-        <View style={styles.card}>
-          <Text style={styles.label}>{t('totalEarnings')}</Text>
-          <Text style={styles.amount}>{t('fareValue', { amount: String(totalEtb) })}</Text>
-        </View>
-
-        <View style={styles.card}>
-          <Text style={styles.label}>{t('completedTrips')}</Text>
-          <Text style={styles.count}>{tripCount}</Text>
-        </View>
-
-        <PrimaryButton
-          label={loading ? t('requesting') : t('refresh')}
-          onPress={() => { void loadEarnings() }}
-          disabled={loading}
+      <View className="gap-5">
+        <SegmentedControl
+          value={period}
+          onChange={setPeriod}
+          segments={[
+            { value: 'today', label: t('today') },
+            { value: 'week', label: t('thisWeek') },
+            { value: 'month', label: t('thisMonth') },
+          ]}
         />
+
+        <ErrorText message={error} />
+
+        {loading ? (
+          <View className="gap-3">
+            <Skeleton className="h-28 w-full" />
+            <Skeleton className="h-20 w-full" />
+          </View>
+        ) : null}
+
+        {!loading && earnings ? (
+          <Animated.View entering={FadeIn.duration(240)} className="gap-3">
+            <View className="items-center gap-2 rounded-card bg-ink px-5 py-7">
+              <Text className="text-[13px] font-medium text-white/60">
+                {t('totalEarnings')}
+              </Text>
+              <Text className="text-4xl font-black text-white">
+                {t('fareValue', { amount: earnings.totalEtb.toFixed(2) })}
+              </Text>
+            </View>
+
+            <Card>
+              <View className="flex-row items-center gap-3">
+                <View className="h-11 w-11 items-center justify-center rounded-full bg-surface-sunken">
+                  <Ionicons name="checkmark-done" size={20} color="#0D0D0D" />
+                </View>
+                <View className="flex-1">
+                  <Text className="text-[13px] text-muted">{t('completedTrips')}</Text>
+                  <Text className="text-xl font-black text-ink">{earnings.tripCount}</Text>
+                </View>
+              </View>
+            </Card>
+
+            {earnings.tripCount > 0 ? (
+              <Card>
+                <View className="flex-row items-center justify-between">
+                  <Text className="text-[14px] text-muted">{t('fare')}</Text>
+                  <Text className="text-[15px] font-bold text-ink">
+                    {t('fareValue', {
+                      amount: (earnings.totalEtb / earnings.tripCount).toFixed(2),
+                    })}
+                  </Text>
+                </View>
+              </Card>
+            ) : null}
+          </Animated.View>
+        ) : null}
       </View>
-    </View>
+    </Screen>
   )
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F8FAFC',
-    padding: 16,
-  },
-  panel: {
-    gap: 12,
-  },
-  heading: {
-    fontSize: 22,
-    fontWeight: '900',
-    color: '#0F172A',
-  },
-  subtitle: {
-    color: '#475569',
-  },
-  card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    gap: 6,
-  },
-  label: {
-    color: '#475569',
-    fontWeight: '600',
-  },
-  amount: {
-    fontSize: 28,
-    fontWeight: '900',
-    color: '#15803D',
-  },
-  count: {
-    fontSize: 28,
-    fontWeight: '900',
-    color: '#0F172A',
-  },
-  error: {
-    color: '#DC2626',
-  },
-})

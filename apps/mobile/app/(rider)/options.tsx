@@ -1,13 +1,19 @@
+import { Ionicons } from '@expo/vector-icons'
 import { router } from 'expo-router'
-import { useEffect, useMemo, useState } from 'react'
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native'
-import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps'
-import { ConnectionBanner } from '../../components/ConnectionBanner'
-import { PrimaryButton } from '../../components/PrimaryButton'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Platform, Pressable, Text, View } from 'react-native'
+import MapView, { PROVIDER_GOOGLE } from 'react-native-maps'
+import Animated, { FadeIn } from 'react-native-reanimated'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { PlacePin } from '../../components/map/Markers'
 import { RoutePolyline } from '../../components/map/RoutePolyline'
+import { BottomSheet, Button, Card, ErrorText, SegmentedControl, Skeleton } from '../../components/ui'
 import { useI18n } from '../../hooks/use-i18n'
 import { useTrip } from '../../hooks/use-trip'
 import { apiRequest } from '../../lib/api'
+import { BISHOFTU_REGION } from '../../lib/constants'
+import { formatDistanceKm, formatDurationMin } from '../../lib/geo'
+import { edgePaddingForSheet, MAP_STYLE } from '../../lib/map-style'
 import { useBookingStore } from '../../store/booking-store'
 import type { RouteGeometry, Trip } from '../../types/trip'
 
@@ -18,194 +24,224 @@ type QuoteResponse = {
   polyline: RouteGeometry
 }
 
-const TIER_ORDER: Trip['serviceTier'][] = ['basic', 'economy', 'premium']
+const TIERS: Trip['serviceTier'][] = ['basic', 'economy', 'premium']
 
-export default function RiderOptionsScreen(): React.JSX.Element {
+export default function RideOptionsScreen(): React.JSX.Element {
   const { t } = useI18n()
+  const insets = useSafeAreaInsets()
+  const mapRef = useRef<MapView>(null)
   const { requestTrip } = useTrip()
 
-  const booking = useBookingStore((state) => state)
+  const booking = useBookingStore()
   const setServiceTier = useBookingStore((state) => state.setServiceTier)
+  const setPaymentMethod = useBookingStore((state) => state.setPaymentMethod)
 
   const [quote, setQuote] = useState<QuoteResponse | null>(null)
-  const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [booking_, setBooking_] = useState(false)
 
-  const center = useMemo(() => ({
-    latitude: booking.pickupLat,
-    longitude: booking.pickupLng,
-    latitudeDelta: 0.05,
-    longitudeDelta: 0.05,
-  }), [booking.pickupLat, booking.pickupLng])
+  const { pickupLat, pickupLng, dropLat, dropLng, serviceTier, paymentMethod } = booking
 
   useEffect(() => {
     let cancelled = false
-    const run = async (): Promise<void> => {
+
+    const loadQuote = async (): Promise<void> => {
       setLoading(true)
       setError(null)
+
       try {
         const response = await apiRequest<QuoteResponse>('/trips/quote', {
           method: 'POST',
-          body: JSON.stringify({
-            pickupLat: booking.pickupLat,
-            pickupLng: booking.pickupLng,
-            dropLat: booking.dropLat,
-            dropLng: booking.dropLng,
-          }),
+          body: JSON.stringify({ pickupLat, pickupLng, dropLat, dropLng }),
         })
-        if (!cancelled) {
-          setQuote(response)
+
+        if (cancelled) {
+          return
         }
-      } catch (err) {
+
+        setQuote(response)
+      } catch (quoteError) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : t('requesting'))
+          setError(quoteError instanceof Error ? quoteError.message : t('requesting'))
         }
       } finally {
-        if (!cancelled) setLoading(false)
+        if (!cancelled) {
+          setLoading(false)
+        }
       }
     }
 
-    void run()
+    void loadQuote()
 
-    return () => {
-      cancelled = true
+    return () => { cancelled = true }
+  }, [dropLat, dropLng, pickupLat, pickupLng, t])
+
+  // Frame the whole route above the sheet once it arrives.
+  useEffect(() => {
+    if (!quote) {
+      return
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [booking.pickupLat, booking.pickupLng, booking.dropLat, booking.dropLng])
 
-  const handleConfirm = async (): Promise<void> => {
-    if (!quote) return
+    mapRef.current?.fitToCoordinates(
+      [
+        { latitude: pickupLat, longitude: pickupLng },
+        { latitude: dropLat, longitude: dropLng },
+      ],
+      { edgePadding: edgePaddingForSheet(360), animated: true },
+    )
+  }, [dropLat, dropLng, pickupLat, pickupLng, quote])
+
+  const handleConfirm = useCallback(async (): Promise<void> => {
+    setError(null)
+    setBooking_(true)
+
     try {
-      setError(null)
-      setLoading(true)
-      const trip = await requestTrip({
-        pickupLat: booking.pickupLat,
-        pickupLng: booking.pickupLng,
-        dropLat: booking.dropLat,
-        dropLng: booking.dropLng,
-        paymentMethod: booking.paymentMethod,
-        serviceTier: booking.serviceTier,
+      await requestTrip({
+        pickupLat,
+        pickupLng,
+        pickupAddress: booking.pickupAddress ?? undefined,
+        dropLat,
+        dropLng,
+        dropAddress: booking.dropAddress ?? undefined,
+        serviceTier,
+        paymentMethod,
       })
 
-      router.push('/(rider)/trip')
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t('requesting'))
+      router.replace('/(rider)/trip')
+    } catch (tripError) {
+      setError(tripError instanceof Error ? tripError.message : t('requesting'))
     } finally {
-      setLoading(false)
+      setBooking_(false)
     }
-  }
+  }, [
+    booking.dropAddress,
+    booking.pickupAddress,
+    dropLat,
+    dropLng,
+    paymentMethod,
+    pickupLat,
+    pickupLng,
+    requestTrip,
+    serviceTier,
+    t,
+  ])
 
   return (
-    <View style={styles.container}>
-      <ConnectionBanner />
-
+    <View className="flex-1 bg-surface">
       <MapView
-        style={styles.map}
+        ref={mapRef}
+        style={{ flex: 1 }}
         provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
-        initialRegion={center}
+        customMapStyle={MAP_STYLE}
+        initialRegion={{ ...BISHOFTU_REGION, latitude: pickupLat, longitude: pickupLng }}
+        showsMyLocationButton={false}
+        showsCompass={false}
+        toolbarEnabled={false}
       >
-        <Marker
-          coordinate={{ latitude: booking.pickupLat, longitude: booking.pickupLng }}
-          title={t('pickup')}
-          pinColor="#15803D"
+        <PlacePin
+          identifier="pickup"
+          variant="pickup"
+          coordinate={{ latitude: pickupLat, longitude: pickupLng }}
         />
-        <Marker
-          coordinate={{ latitude: booking.dropLat, longitude: booking.dropLng }}
-          title={t('dropoff')}
-          pinColor="#DC2626"
+        <PlacePin
+          identifier="dropoff"
+          variant="dropoff"
+          coordinate={{ latitude: dropLat, longitude: dropLng }}
         />
-        <RoutePolyline polyline={quote?.polyline ?? null} />
+        <RoutePolyline polyline={quote?.polyline ?? null} strokeColor="#0D0D0D" strokeWidth={4} />
       </MapView>
 
-      <View style={styles.panel}>
-        <Text style={styles.heading}>{t('rideOptions')}</Text>
-        {quote ? (
-          <>
-            <Text style={styles.meta}>
-              {t('distance')}: {quote.distanceKm.toFixed(1)} km
-            </Text>
-            <Text style={styles.meta}>
-              {t('duration')}: {quote.durationMin.toFixed(0)} min
-            </Text>
-          </>
-        ) : null}
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => { router.back() }}
+        className="absolute left-5 h-10 w-10 items-center justify-center rounded-full bg-surface shadow-md"
+        style={{ top: insets.top + 12 }}
+      >
+        <Ionicons name="arrow-back" size={20} color="#0D0D0D" />
+      </Pressable>
 
-        {error ? <Text style={styles.error}>{error}</Text> : null}
+      <BottomSheet snapPoints={[0.5, 0.78]}>
+        <View className="gap-4 pt-1">
+          {loading ? (
+            <View className="gap-3">
+              <Skeleton className="h-5 w-2/5" />
+              <Skeleton className="h-20 w-full" />
+              <Skeleton className="h-20 w-full" />
+              <Skeleton className="h-20 w-full" />
+            </View>
+          ) : null}
 
-        <View style={styles.tierList}>
-          {TIER_ORDER.map((tier) => {
-            const isActive = booking.serviceTier === tier
-            const fare = quote?.fares[tier]
-            return (
-              <Pressable
-                key={tier}
-                style={[styles.tierCard, isActive ? styles.tierCardActive : null]}
-                onPress={() => { setServiceTier(tier) }}
-              >
-                <Text style={[styles.tierTitle, isActive ? styles.tierTitleActive : null]}>
-                  {t(tier)}
-                </Text>
-                <Text style={styles.tierFare}>
-                  {fare != null ? `${fare} ${t('etb')}` : '...'}
-                </Text>
-                <Text style={styles.tierHint}>
-                  {tier === 'basic' ? t('tierBasicHint') : null}
-                  {tier === 'economy' ? t('tierEconomyHint') : null}
-                  {tier === 'premium' ? t('tierPremiumHint') : null}
-                </Text>
-              </Pressable>
-            )
-          })}
+          <ErrorText message={error} />
+
+          {quote ? (
+            <Animated.View entering={FadeIn.duration(240)} className="gap-4">
+              <View className="flex-row items-center gap-4">
+                <View className="flex-row items-center gap-1.5">
+                  <Ionicons name="navigate-outline" size={15} color="#6B6B73" />
+                  <Text className="text-[13px] text-muted">
+                    {formatDistanceKm(quote.distanceKm)}
+                  </Text>
+                </View>
+                <View className="flex-row items-center gap-1.5">
+                  <Ionicons name="time-outline" size={15} color="#6B6B73" />
+                  <Text className="text-[13px] text-muted">
+                    {formatDurationMin(quote.durationMin)} {t('minute')}
+                  </Text>
+                </View>
+              </View>
+
+              <View className="gap-2.5">
+                {TIERS.map((tier) => (
+                  <Card
+                    key={tier}
+                    selected={tier === serviceTier}
+                    onPress={() => { setServiceTier(tier) }}
+                  >
+                    <View className="flex-row items-center gap-3">
+                      <View className="h-11 w-11 items-center justify-center rounded-tile bg-surface-sunken">
+                        <Ionicons
+                          name={tier === 'basic' ? 'bicycle' : (tier === 'economy' ? 'car' : 'car-sport')}
+                          size={20}
+                          color="#0D0D0D"
+                        />
+                      </View>
+                      <View className="flex-1">
+                        <Text className="text-base font-bold text-ink">{t(tier)}</Text>
+                        <Text className="text-[13px] text-muted">
+                          {t(tier === 'basic'
+                            ? 'tierBasicHint'
+                            : (tier === 'economy' ? 'tierEconomyHint' : 'tierPremiumHint'))}
+                        </Text>
+                      </View>
+                      <Text className="text-base font-black text-ink">
+                        {t('fareValue', { amount: String(quote.fares[tier]) })}
+                      </Text>
+                    </View>
+                  </Card>
+                ))}
+              </View>
+
+              <SegmentedControl
+                label={t('paymentMethod')}
+                value={paymentMethod}
+                onChange={setPaymentMethod}
+                segments={[
+                  { value: 'cash', label: t('cash') },
+                  { value: 'telebirr', label: t('telebirr') },
+                ]}
+              />
+
+              <Button
+                label={t('confirmRide')}
+                size="lg"
+                loading={booking_}
+                onPress={() => { void handleConfirm() }}
+              />
+            </Animated.View>
+          ) : null}
         </View>
-
-        <PrimaryButton
-          label={loading ? t('requesting') : t('confirmRide')}
-          onPress={() => { void handleConfirm() }}
-          disabled={loading || !quote}
-        />
-
-        <PrimaryButton
-          label={t('back')}
-          onPress={() => { router.back() }}
-        />
-      </View>
+      </BottomSheet>
     </View>
   )
 }
-
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F8FAFC' },
-  map: { flex: 1 },
-  panel: {
-    padding: 16,
-    gap: 10,
-    backgroundColor: '#FFFFFF',
-    borderTopWidth: 1,
-    borderTopColor: '#E2E8F0',
-  },
-  heading: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#0F172A',
-  },
-  meta: { color: '#475569' },
-  error: { color: '#DC2626' },
-  tierList: { gap: 10 },
-  tierCard: {
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    padding: 12,
-    backgroundColor: '#FFFFFF',
-    gap: 4,
-  },
-  tierCardActive: {
-    borderColor: '#15803D',
-    backgroundColor: '#DCFCE7',
-  },
-  tierTitle: { fontSize: 16, fontWeight: '900', color: '#0F172A' },
-  tierTitleActive: { color: '#15803D' },
-  tierFare: { fontSize: 20, fontWeight: '900', color: '#065F46' },
-  tierHint: { color: '#475569', fontSize: 12 },
-})
-

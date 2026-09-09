@@ -26,7 +26,6 @@ function RootProviders(): React.JSX.Element {
       <Stack.Screen name="(auth)" />
       <Stack.Screen name="(rider)" />
       <Stack.Screen name="(driver)" />
-      <Stack.Screen name="(shared)" />
     </Stack>
   )
 }

@@ -1,45 +1,47 @@
-import { useEffect, useMemo, useState } from 'react'
-import { StyleSheet, Text, View } from 'react-native'
-import { useI18n } from '../../hooks/use-i18n'
+import { useEffect, useRef, useState } from 'react'
+import { Text, View } from 'react-native'
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated'
 
 type OfferCountdownProps = {
   expiresAt: string | null
   offerSeconds?: number | null
+  label: string
   onTimeUp?: () => void
-}
-
-function formatSeconds(totalSeconds: number): string {
-  const secs = Math.max(0, Math.floor(totalSeconds))
-  return `${secs}s`
 }
 
 export function OfferCountdown({
   expiresAt,
   offerSeconds,
+  label,
   onTimeUp,
-}: OfferCountdownProps): React.JSX.Element | null {
-  const { t } = useI18n()
-  const initial = useMemo(() => {
-    if (!expiresAt) return offerSeconds ?? null
-    const ms = new Date(expiresAt).getTime() - Date.now()
-    return Number.isFinite(ms) ? Math.max(0, Math.ceil(ms / 1000)) : null
-  }, [expiresAt, offerSeconds])
+}: OfferCountdownProps): React.JSX.Element {
+  const total = offerSeconds && offerSeconds > 0 ? offerSeconds : 60
+  const [remaining, setRemaining] = useState(total)
+  const progress = useSharedValue(1)
 
-  const [remainingSeconds, setRemainingSeconds] = useState<number | null>(initial)
+  // The previous version invoked onTimeUp on every tick once it hit zero.
+  const firedRef = useRef(false)
+
   useEffect(() => {
     if (!expiresAt) {
       return
     }
 
-    let cancelled = false
+    firedRef.current = false
+    const deadline = new Date(expiresAt).getTime()
+
     const tick = (): void => {
-      if (cancelled) return
+      const secondsLeft = Math.max(0, Math.round((deadline - Date.now()) / 1000))
+      setRemaining(secondsLeft)
 
-      const ms = new Date(expiresAt).getTime() - Date.now()
-      const secs = Math.max(0, Math.ceil(ms / 1000))
-      setRemainingSeconds(secs)
+      progress.value = withTiming(secondsLeft / total, { duration: 240 })
 
-      if (secs <= 0) {
+      if (secondsLeft === 0 && !firedRef.current) {
+        firedRef.current = true
         onTimeUp?.()
       }
     }
@@ -47,37 +49,35 @@ export function OfferCountdown({
     tick()
     const interval = setInterval(tick, 500)
 
-    return () => {
-      cancelled = true
-      clearInterval(interval)
-    }
-  }, [expiresAt, onTimeUp])
+    return () => { clearInterval(interval) }
+  }, [expiresAt, onTimeUp, progress, total])
 
-  if (remainingSeconds === null) {
-    return null
-  }
+  const barStyle = useAnimatedStyle(() => ({
+    width: `${Math.max(0, progress.value) * 100}%`,
+  }))
+
+  const isUrgent = remaining <= 10
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.label}>{t('offerExpiresIn')}</Text>
-      <Text style={styles.time}>{formatSeconds(remainingSeconds)}</Text>
+    <View className="gap-2">
+      <View className="flex-row items-baseline justify-between">
+        <Text className="text-[13px] font-medium text-muted">{label}</Text>
+        <Text
+          className={[
+            'text-xl font-black',
+            isUrgent ? 'text-danger' : 'text-ink',
+          ].join(' ')}
+        >
+          {remaining}s
+        </Text>
+      </View>
+
+      <View className="h-1.5 overflow-hidden rounded-full bg-surface-sunken">
+        <Animated.View
+          style={barStyle}
+          className={`h-full rounded-full ${isUrgent ? 'bg-danger' : 'bg-ink'}`}
+        />
+      </View>
     </View>
   )
 }
-
-const styles = StyleSheet.create({
-  container: {
-    gap: 2,
-  },
-  label: {
-    color: '#475569',
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  time: {
-    color: '#DC2626',
-    fontSize: 22,
-    fontWeight: '900',
-  },
-})
-

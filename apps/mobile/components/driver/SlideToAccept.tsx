@@ -1,130 +1,94 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Animated, PanResponder, StyleSheet, Text, View } from 'react-native'
-import { useI18n } from '../../hooks/use-i18n'
+import { Ionicons } from '@expo/vector-icons'
+import { useState } from 'react'
+import { Text, View } from 'react-native'
+import { Gesture, GestureDetector } from 'react-native-gesture-handler'
+import Animated, {
+  interpolate,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated'
 
 type SlideToAcceptProps = {
-  disabled?: boolean
+  label: string
   onAccept: () => void
+  disabled?: boolean
 }
 
+const THUMB_SIZE = 52
+const TRACK_PADDING = 4
+
+/**
+ * Drag-to-confirm, replacing the PanResponder version that animated on the JS
+ * thread. Everything here runs on the UI thread, so the thumb keeps tracking
+ * the finger even while socket traffic is busy.
+ */
 export function SlideToAccept({
-  disabled = false,
+  label,
   onAccept,
+  disabled = false,
 }: SlideToAcceptProps): React.JSX.Element {
-  const { t } = useI18n()
-  const trackWidthRef = useRef<number>(0)
-
   const [trackWidth, setTrackWidth] = useState(0)
-  const thumbX = useRef(new Animated.Value(0)).current
-  const [accepted, setAccepted] = useState(false)
+  const offset = useSharedValue(0)
 
-  const maxThumbX = useMemo(() => {
-    if (!trackWidth) return 0
-    // Thumb width is ~44; clamp thumb center inside track.
-    return Math.max(0, trackWidth - 44)
-  }, [trackWidth])
+  const maxOffset = Math.max(0, trackWidth - THUMB_SIZE - TRACK_PADDING * 2)
 
-  useEffect(() => {
-    // Reset when disabled toggles off (new offer).
-    if (!disabled) {
-      setAccepted(false)
-      thumbX.setValue(0)
-    }
-  }, [disabled, thumbX])
-
-  const panResponder = useMemo(() => PanResponder.create({
-    onMoveShouldSetPanResponder: () => !disabled && !accepted,
-    onPanResponderMove: (_evt, gestureState) => {
-      if (disabled || accepted) return
-      const x = Math.max(0, Math.min(maxThumbX, gestureState.dx))
-      thumbX.setValue(x)
-    },
-    onPanResponderRelease: (_evt, gestureState) => {
-      if (disabled || accepted) return
-      const x = Math.max(0, Math.min(maxThumbX, gestureState.dx))
-
-      // Slide threshold (80%).
-      if (x >= maxThumbX * 0.8) {
-        setAccepted(true)
-        thumbX.setValue(maxThumbX)
-        onAccept()
-      } else {
-        Animated.spring(thumbX, {
-          toValue: 0,
-          useNativeDriver: false,
-        }).start()
+  const panGesture = Gesture.Pan()
+    .enabled(!disabled && maxOffset > 0)
+    .onUpdate((event) => {
+      offset.value = Math.min(Math.max(event.translationX, 0), maxOffset)
+    })
+    .onEnd(() => {
+      if (offset.value > maxOffset * 0.75) {
+        offset.value = withSpring(maxOffset, { damping: 18, stiffness: 200 })
+        runOnJS(onAccept)()
+        return
       }
-    },
-  }), [accepted, disabled, maxThumbX, onAccept, thumbX])
+
+      offset.value = withSpring(0, { damping: 18, stiffness: 200 })
+    })
+
+  const thumbStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: offset.value }],
+  }))
+
+  const fillStyle = useAnimatedStyle(() => ({
+    width: offset.value + THUMB_SIZE,
+  }))
+
+  const labelStyle = useAnimatedStyle(() => ({
+    opacity: maxOffset === 0
+      ? 1
+      : interpolate(offset.value, [0, maxOffset * 0.6], [1, 0], 'clamp'),
+  }))
 
   return (
-    <View style={styles.wrapper}>
-      <Text style={styles.label}>{t('slideToAccept')}</Text>
-      <View
-        style={[styles.track, disabled ? styles.trackDisabled : null]}
-        onLayout={(e) => {
-          trackWidthRef.current = e.nativeEvent.layout.width
-          setTrackWidth(e.nativeEvent.layout.width)
-        }}
-        {...panResponder.panHandlers}
-      >
-        <Animated.View style={[styles.thumb, { transform: [{ translateX: thumbX }] }]}>
-          <Text style={styles.thumbText}>{'›'}</Text>
+    <View
+      onLayout={(event) => { setTrackWidth(event.nativeEvent.layout.width) }}
+      className={[
+        'h-[60px] justify-center overflow-hidden rounded-full bg-surface-sunken',
+        disabled ? 'opacity-40' : '',
+      ].join(' ')}
+      style={{ padding: TRACK_PADDING }}
+    >
+      <Animated.View
+        style={fillStyle}
+        className="absolute left-0 h-full rounded-full bg-brand-100"
+      />
+
+      <Animated.View style={labelStyle} className="absolute w-full items-center">
+        <Text className="text-[15px] font-bold text-ink">{label}</Text>
+      </Animated.View>
+
+      <GestureDetector gesture={panGesture}>
+        <Animated.View
+          style={[thumbStyle, { width: THUMB_SIZE, height: THUMB_SIZE }]}
+          className="items-center justify-center rounded-full bg-brand-600 shadow-md"
+        >
+          <Ionicons name="chevron-forward" size={22} color="#FFFFFF" />
         </Animated.View>
-        <View style={styles.trackTextOverlay}>
-          <Text style={styles.trackText}>{t('slideToAcceptHint')}</Text>
-        </View>
-      </View>
+      </GestureDetector>
     </View>
   )
 }
-
-const styles = StyleSheet.create({
-  wrapper: {
-    gap: 8,
-  },
-  label: {
-    color: '#475569',
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  track: {
-    height: 52,
-    borderRadius: 14,
-    backgroundColor: '#DCFCE7',
-    overflow: 'hidden',
-    justifyContent: 'center',
-  },
-  trackDisabled: {
-    opacity: 0.5,
-  },
-  thumb: {
-    position: 'absolute',
-    left: 0,
-    top: 4,
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    backgroundColor: '#15803D',
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 2,
-  },
-  thumbText: {
-    color: '#FFFFFF',
-    fontSize: 20,
-    fontWeight: '900',
-  },
-  trackTextOverlay: {
-    position: 'absolute',
-    left: 16,
-    right: 16,
-    alignItems: 'center',
-  },
-  trackText: {
-    color: '#065F46',
-    fontSize: 16,
-    fontWeight: '800',
-  },
-})
-
