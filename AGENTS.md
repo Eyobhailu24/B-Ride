@@ -522,22 +522,26 @@ These events are the contract between server and mobile apps. Do not rename them
 apps/mobile/
 ├── app/                   # Expo Router file-based routing
 │   ├── (auth)/
-│   │   ├── phone.tsx      # Enter phone number
-│   │   └── otp.tsx        # OTP verification
-│   ├── (shared)/
-│   │   └── profile.tsx    # Profile edit — all roles (name, phone display)
-│   ├── (rider)/
-│   │   ├── index.tsx      # Home map — pickup/destination, nearby drivers
+│   │   ├── welcome.tsx    # Landing — log in or create account
+│   │   ├── login.tsx      # Phone entry, mode 'login'
+│   │   ├── signup.tsx     # Name + phone, mode 'signup'
+│   │   └── otp.tsx        # OTP verification (carries mode + name)
+│   ├── (rider)/           # Tabs: Home · Activity · Account
+│   │   ├── index.tsx      # Home map — pickup, nearby drivers, "where to" sheet
+│   │   ├── destination.tsx # Map picker — centre pin + reverse geocoding
 │   │   ├── options.tsx    # Service tier selection (Basic/Economy/Premium) + payment
-│   │   ├── trip.tsx       # Live tracking — driver sheet, route polyline
-│   │   ├── summary.tsx    # Trip complete — fare breakdown + pay
-│   │   └── history.tsx    # Past trips
-│   ├── (driver)/
-│   │   ├── index.tsx      # Dashboard — map-first UI (same design language as rider)
-│   │   ├── incoming.tsx   # Incoming offer — route map, fare, 60s timer, slide-to-accept, decline
-│   │   ├── active.tsx     # Active trip navigation
-│   │   └── earnings.tsx   # Earnings history
-│   └── _layout.tsx
+│   │   ├── trip.tsx       # Live tracking — status stepper, driver card, route
+│   │   ├── summary.tsx    # Trip complete — receipt + rating
+│   │   ├── history.tsx    # Past trips (Activity tab)
+│   │   └── account.tsx    # Profile (Account tab)
+│   ├── (driver)/          # Tabs: Drive · Earnings · Account
+│   │   ├── index.tsx      # Map-first dashboard with the online toggle
+│   │   ├── vehicle.tsx    # Vehicle registration
+│   │   ├── incoming.tsx   # Incoming offer — route map, fare, 60s timer, slide-to-accept
+│   │   ├── active.tsx     # Active trip — one status-gated action at a time
+│   │   ├── earnings.tsx   # Earnings, today/week/month
+│   │   └── account.tsx    # Profile (Account tab)
+│   └── _layout.tsx        # GestureHandlerRootView + SafeAreaProvider + global.css
 ├── components/
 │   ├── map/               # RiderMap, DriverMap, RoutePolyline, NearbyDriverMarkers
 │   ├── rider/             # LocationInputCard, ServiceTierCard, DriverBottomSheet
@@ -804,7 +808,23 @@ UI: pending driver card shows vehicle info + tier dropdown + Approve button.
 
 ### Stats dashboard
 
-Unchanged: active trips, online drivers, trips today, revenue today (ETB).
+Active trips, online drivers, trips today, revenue today (ETB), plus a recent
+trips table.
+
+### Screens
+
+| Route | Purpose |
+|---|---|
+| `/login` | Phone + OTP. Sends `mode: 'login'`, so an unknown number is rejected rather than silently creating a rider account. |
+| `/dashboard` | Stat cards and recent trips. |
+| `/drivers` | Pending vehicle approvals with the service-tier select. |
+| `/trips` | Recent trips with a status filter, over `GET /trips`. |
+| `/pricing` | Fare configuration editor over `GET`/`PUT /admin/fare-config`, with a live fare preview. |
+
+Theme tokens live in `src/app/globals.css`; both light and dark are defined
+there and switched by `.dark` on the root element. Components must use the
+tokens (`bg-surface`, `text-muted`, `border-line`, …) rather than raw palette
+values, so a theme change never requires touching a component.
 
 ---
 
@@ -845,7 +865,7 @@ Three focused development steps. Testing, polish, and production deploy are **ou
 | Driver dashboard | `index.tsx` — same map-first layout as rider; online toggle |
 | Driver incoming | `incoming.tsx` — **route on map**, fare, addresses, **60s countdown**, **slide-to-accept**, **decline** |
 | Driver active | `active.tsx` — navigation + trip actions |
-| Profile | `(shared)/profile.tsx` — name edit for all users |
+| Profile | `(rider)/account.tsx` and `(driver)/account.tsx` — name edit for all users |
 | Shared components | `SlideToAccept`, `OfferCountdown`, `ServiceTierCard`, `RoutePolyline` |
 | i18n | All new strings in `en` + `am` |
 
