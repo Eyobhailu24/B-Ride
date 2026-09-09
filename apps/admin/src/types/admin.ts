@@ -33,3 +33,15 @@ export type AuthResponse = {
   refreshToken: string
   user: AuthUser
 }
+
+export type FareConfig = {
+  baseFare: number
+  perKm: number
+  minFare: number
+  surgeMultiplier: number
+  tierMultipliers: {
+    basic: number
+    economy: number
+    premium: number
+  }
+}

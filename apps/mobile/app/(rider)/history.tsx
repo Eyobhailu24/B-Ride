@@ -1,81 +1,119 @@
-import { useEffect, useState } from 'react'
-import { FlatList, StyleSheet, Text, View } from 'react-native'
+import { Ionicons } from '@expo/vector-icons'
+import { useFocusEffect } from 'expo-router'
+import { useCallback, useState } from 'react'
+import { Text, View } from 'react-native'
+import { EmptyState, ErrorText, Screen, Skeleton } from '../../components/ui'
 import { useI18n } from '../../hooks/use-i18n'
 import { useTrip } from '../../hooks/use-trip'
+import { useTripLabels } from '../../hooks/use-trip-labels'
+import { formatDistanceKm } from '../../lib/geo'
 import type { Trip } from '../../types/trip'
 
-export default function RiderHistoryScreen(): React.JSX.Element {
+function TripRow({ trip, statusLabel }: { trip: Trip; statusLabel: string }): React.JSX.Element {
   const { t } = useI18n()
-  const { loadHistory } = useTrip()
-  const [trips, setTrips] = useState<Trip[]>([])
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    void loadHistory()
-      .then(setTrips)
-      .catch((loadError: unknown) => {
-        setError(loadError instanceof Error ? loadError.message : t('noTripsYet'))
-      })
-  }, [loadHistory, t])
+  const isCancelled = trip.status === 'cancelled'
 
   return (
-    <View style={styles.container}>
-      {error ? <Text style={styles.error}>{error}</Text> : null}
+    <View className="flex-row items-center gap-3 border-b border-line py-4">
+      <View
+        className={[
+          'h-10 w-10 items-center justify-center rounded-full',
+          isCancelled ? 'bg-red-50' : 'bg-surface-sunken',
+        ].join(' ')}
+      >
+        <Ionicons
+          name={isCancelled ? 'close' : 'checkmark'}
+          size={18}
+          color={isCancelled ? '#DC2626' : '#0D0D0D'}
+        />
+      </View>
 
-      <FlatList
-        data={trips}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.list}
-        ListEmptyComponent={<Text style={styles.empty}>{t('noTripsYet')}</Text>}
-        renderItem={({ item }) => (
-          <View style={styles.card}>
-            <Text style={styles.title}>{item.status}</Text>
-            <Text style={styles.meta}>
-              {item.pickupAddress ?? `${item.pickupLat}, ${item.pickupLng}`}
-            </Text>
-            <Text style={styles.meta}>
-              {t('fareValue', { amount: String(item.fare ?? '-') })} · {new Date(item.createdAt).toLocaleString()}
-            </Text>
-          </View>
+      <View className="flex-1 gap-0.5">
+        <Text numberOfLines={1} className="text-[15px] font-semibold text-ink">
+          {trip.dropAddress ?? `${trip.dropLat.toFixed(4)}, ${trip.dropLng.toFixed(4)}`}
+        </Text>
+        <Text className="text-[13px] text-muted">
+          {new Date(trip.createdAt).toLocaleDateString()} · {statusLabel}
+        </Text>
+      </View>
+
+      <View className="items-end gap-0.5">
+        <Text className="text-[15px] font-black text-ink">
+          {trip.fare === null ? '—' : t('fareValue', { amount: String(trip.fare) })}
+        </Text>
+        {trip.distanceKm === null ? null : (
+          <Text className="text-[12px] text-muted">{formatDistanceKm(trip.distanceKm)}</Text>
         )}
-      />
+      </View>
     </View>
   )
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F8FAFC',
-  },
-  list: {
-    padding: 16,
-    gap: 12,
-  },
-  card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  title: {
-    fontSize: 16,
-    fontWeight: '700',
-    textTransform: 'capitalize',
-  },
-  meta: {
-    color: '#475569',
-    marginTop: 4,
-  },
-  empty: {
-    textAlign: 'center',
-    color: '#64748B',
-    marginTop: 40,
-  },
-  error: {
-    color: '#DC2626',
-    padding: 16,
-  },
-})
+export default function RiderHistoryScreen(): React.JSX.Element {
+  const { t } = useI18n()
+  const { loadHistory } = useTrip()
+  const { labelForStatus } = useTripLabels()
+
+  const [trips, setTrips] = useState<Trip[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
+
+  const load = useCallback(async (isRefresh: boolean): Promise<void> => {
+    setError(null)
+
+    if (isRefresh) {
+      setRefreshing(true)
+    }
+
+    try {
+      setTrips(await loadHistory())
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : t('tripHistory'))
+    } finally {
+      setLoading(false)
+      setRefreshing(false)
+    }
+  }, [loadHistory, t])
+
+  useFocusEffect(
+    useCallback(() => {
+      void load(false)
+    }, [load]),
+  )
+
+  return (
+    <Screen refreshing={refreshing} onRefresh={() => { void load(true) }}>
+      <Text className="pb-4 pt-2 text-title font-black text-ink">{t('activity')}</Text>
+
+      <ErrorText message={error} />
+
+      {loading ? (
+        <View className="gap-4 pt-2">
+          {[0, 1, 2, 3].map((key) => (
+            <View key={key} className="flex-row items-center gap-3">
+              <Skeleton className="h-10 w-10 rounded-full" />
+              <View className="flex-1 gap-2">
+                <Skeleton className="h-4 w-3/5" />
+                <Skeleton className="h-3 w-2/5" />
+              </View>
+              <Skeleton className="h-4 w-16" />
+            </View>
+          ))}
+        </View>
+      ) : null}
+
+      {!loading && trips.length === 0 ? (
+        <EmptyState
+          icon="receipt-outline"
+          title={t('noTripsYet')}
+          description={t('tagline')}
+        />
+      ) : null}
+
+      {trips.map((trip) => (
+        <TripRow key={trip.id} trip={trip} statusLabel={labelForStatus(trip.status)} />
+      ))}
+    </Screen>
+  )
+}

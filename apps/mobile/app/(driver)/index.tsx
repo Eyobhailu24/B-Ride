@@ -1,31 +1,39 @@
+import { Ionicons } from '@expo/vector-icons'
 import { router } from 'expo-router'
-import { useEffect, useState } from 'react'
-import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
-import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps'
+import { useCallback, useEffect, useState } from 'react'
+import { Platform, Pressable, Text, View } from 'react-native'
+import MapView, { PROVIDER_GOOGLE } from 'react-native-maps'
+import Animated, { FadeIn } from 'react-native-reanimated'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ConnectionBanner } from '../../components/ConnectionBanner'
-import { LanguageToggle } from '../../components/LanguageToggle'
-import { PrimaryButton } from '../../components/PrimaryButton'
-import { getCurrentCoordinates, useLocationTracking } from '../../hooks/use-location'
+import { VehicleMarker } from '../../components/map/Markers'
+import { BottomSheet, Button, Card, ErrorText } from '../../components/ui'
 import { useI18n } from '../../hooks/use-i18n'
+import { getCurrentCoordinates, useLocationTracking } from '../../hooks/use-location'
 import { apiRequest } from '../../lib/api'
-import { getRefreshToken } from '../../lib/auth'
 import { BISHOFTU_REGION } from '../../lib/constants'
+import { isUsableCoordinate } from '../../lib/geo'
+import { MAP_STYLE } from '../../lib/map-style'
 import { useAuthStore } from '../../store/auth-store'
 import { useTripStore } from '../../store/trip-store'
 
-export default function DriverDashboardScreen(): React.JSX.Element {
+type DriverProfile = {
+  isApproved: boolean
+  serviceTier: string | null
+  plateNumber: string
+  vehicleType: 'bajaj' | 'taxi' | 'car'
+}
+
+export default function DriverHomeScreen(): React.JSX.Element {
   const { t } = useI18n()
+  const insets = useSafeAreaInsets()
   const user = useAuthStore((state) => state.user)
-  const logout = useAuthStore((state) => state.logout)
-  const setAuth = useAuthStore((state) => state.setAuth)
   const incomingTrip = useTripStore((state) => state.incomingTrip)
+  const activeTrip = useTripStore((state) => state.activeTrip)
+
   const [isOnline, setIsOnline] = useState(false)
-  const [plateNumber, setPlateNumber] = useState('')
-  const [vehicleType, setVehicleType] = useState<'bajaj' | 'taxi' | 'car'>('bajaj')
-  const [vehicleMake, setVehicleMake] = useState('')
-  const [vehicleModel, setVehicleModel] = useState('')
-  const [vehicleColor, setVehicleColor] = useState('')
-  const [message, setMessage] = useState<string | null>(null)
+  const [profile, setProfile] = useState<DriverProfile | null>(null)
+  const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
   const location = useLocationTracking(isOnline)
@@ -36,47 +44,24 @@ export default function DriverDashboardScreen(): React.JSX.Element {
     }
   }, [incomingTrip])
 
-  const saveProfile = async (): Promise<void> => {
-    try {
-      setLoading(true)
-      setMessage(null)
-      await apiRequest('/drivers/profile', {
-        method: 'POST',
-        body: JSON.stringify({
-          vehicleType,
-          plateNumber,
-          vehicleMake: vehicleMake.trim() ? vehicleMake.trim() : undefined,
-          vehicleModel: vehicleModel.trim() ? vehicleModel.trim() : undefined,
-          vehicleColor: vehicleColor.trim() ? vehicleColor.trim() : undefined,
-        }),
-      })
-
-      const refreshToken = await getRefreshToken()
-
-      if (refreshToken && user) {
-        const tokens = await apiRequest<{ accessToken: string; refreshToken: string }>(
-          '/auth/refresh',
-          {
-            method: 'POST',
-            body: JSON.stringify({ refreshToken }),
-          },
-        )
-        await setAuth(tokens.accessToken, tokens.refreshToken, { ...user, role: 'driver' })
+  useEffect(() => {
+    const loadProfile = async (): Promise<void> => {
+      try {
+        setProfile(await apiRequest<DriverProfile>('/drivers/profile'))
+      } catch {
+        // No vehicle registered yet — the sheet prompts for one.
+        setProfile(null)
       }
-
-      setMessage(t('saveProfile'))
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : t('saveProfile'))
-    } finally {
-      setLoading(false)
     }
-  }
 
-  const toggleOnline = async (): Promise<void> => {
+    void loadProfile()
+  }, [])
+
+  const toggleOnline = useCallback(async (): Promise<void> => {
+    setError(null)
+    setLoading(true)
+
     try {
-      setLoading(true)
-      setMessage(null)
-
       if (isOnline) {
         await apiRequest('/drivers/offline', { method: 'POST' })
         setIsOnline(false)
@@ -85,8 +70,8 @@ export default function DriverDashboardScreen(): React.JSX.Element {
 
       const coords = await getCurrentCoordinates()
 
-      if (!coords) {
-        setMessage(t('invalidPhone'))
+      if (!isUsableCoordinate(coords)) {
+        setError(t('couldNotGetLocation'))
         return
       }
 
@@ -95,164 +80,132 @@ export default function DriverDashboardScreen(): React.JSX.Element {
         body: JSON.stringify(coords),
       })
       setIsOnline(true)
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : t('goOnline'))
+    } catch (toggleError) {
+      setError(toggleError instanceof Error ? toggleError.message : t('goOnline'))
     } finally {
       setLoading(false)
     }
-  }
+  }, [isOnline, t])
+
+  const hasVehicle = profile !== null
+  const isApproved = profile?.isApproved ?? false
 
   return (
-    <View style={styles.container}>
-      <ConnectionBanner />
-
+    <View className="flex-1 bg-surface">
       <MapView
-        style={styles.map}
+        style={{ flex: 1 }}
         provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
-        initialRegion={{
-          latitude: location.lat ?? BISHOFTU_REGION.latitude,
-          longitude: location.lng ?? BISHOFTU_REGION.longitude,
-          latitudeDelta: 0.05,
-          longitudeDelta: 0.05,
-        }}
+        customMapStyle={MAP_STYLE}
+        initialRegion={BISHOFTU_REGION}
+        showsMyLocationButton={false}
+        showsCompass={false}
+        toolbarEnabled={false}
       >
-        {location.lat != null && location.lng != null ? (
-          <Marker
+        {location.lat !== null && location.lng !== null ? (
+          <VehicleMarker
+            identifier="self"
             coordinate={{ latitude: location.lat, longitude: location.lng }}
-            title={t('you')}
-            pinColor="#2563EB"
-            rotation={location.bearing}
+            bearing={location.bearing ?? 0}
+            vehicleType={profile?.vehicleType ?? 'car'}
           />
         ) : null}
       </MapView>
 
-      <View style={styles.panel}>
-        <LanguageToggle />
-        <Text style={styles.heading}>{t('driverDashboard')}</Text>
-        <Text style={styles.meta}>{t('signedInAs', { phone: user?.phone ?? '' })}</Text>
-
-        <Text style={styles.sectionLabel}>{t('vehicleType')}</Text>
-        <View style={styles.tierRow}>
-          {(['bajaj', 'taxi', 'car'] as const).map((vt) => (
-            <Pressable
-              key={vt}
-              style={[
-                styles.tierButton,
-                vehicleType === vt ? styles.tierButtonActive : null,
-              ]}
-              onPress={() => { setVehicleType(vt) }}
-            >
-              <Text style={[
-                styles.tierButtonText,
-                vehicleType === vt ? styles.tierButtonTextActive : null,
-              ]}>
-                {t(vt)}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-
-        <TextInput
-          style={styles.input}
-          placeholder={t('plateNumber')}
-          value={plateNumber}
-          onChangeText={setPlateNumber}
-        />
-
-        <TextInput
-          style={styles.input}
-          placeholder={t('vehicleMake')}
-          value={vehicleMake}
-          onChangeText={setVehicleMake}
-        />
-        <TextInput
-          style={styles.input}
-          placeholder={t('vehicleModel')}
-          value={vehicleModel}
-          onChangeText={setVehicleModel}
-        />
-        <TextInput
-          style={styles.input}
-          placeholder={t('vehicleColor')}
-          value={vehicleColor}
-          onChangeText={setVehicleColor}
-        />
-
-        <PrimaryButton
-          label={t('saveProfile')}
-          onPress={() => { void saveProfile() }}
-          disabled={loading || !plateNumber}
-        />
-        <PrimaryButton
-          label={isOnline ? t('goOffline') : t('goOnline')}
-          onPress={() => { void toggleOnline() }}
-          disabled={loading}
-        />
-
-        {message ? <Text style={styles.message}>{message}</Text> : null}
-
-        <PrimaryButton
-          label={t('earnings')}
-          onPress={() => { router.push('/(driver)/earnings') }}
-        />
-
-        <PrimaryButton
-          label={t('profile')}
-          onPress={() => { router.push('/(shared)/profile') }}
-        />
-
-        <PrimaryButton
-          label={t('logout')}
-          onPress={() => { void logout().then(() => { router.replace('/(auth)/phone') }) }}
-        />
+      <View
+        className="absolute left-0 right-0"
+        style={{ top: insets.top }}
+        pointerEvents="box-none"
+      >
+        <ConnectionBanner />
       </View>
+
+      {/* Online pill floats over the map, the way the status chip does in a
+          driver app, so it stays visible at every sheet position. */}
+      <Animated.View
+        entering={FadeIn.duration(260)}
+        className="absolute self-center"
+        style={{ top: insets.top + 14 }}
+      >
+        <View
+          className={[
+            'flex-row items-center gap-2 rounded-full px-4 py-2 shadow-md',
+            isOnline ? 'bg-brand-600' : 'bg-ink',
+          ].join(' ')}
+        >
+          <View className={`h-2 w-2 rounded-full ${isOnline ? 'bg-white' : 'bg-muted-soft'}`} />
+          <Text className="text-[13px] font-bold text-white">
+            {isOnline ? t('online') : t('offline')}
+          </Text>
+        </View>
+      </Animated.View>
+
+      <BottomSheet snapPoints={[0.34, 0.66]}>
+        <View className="gap-4 pt-1">
+          <Text className="text-title font-black text-ink">
+            {t('signedInAs', { phone: user?.phone?.replace('+251', '0') ?? '' })}
+          </Text>
+
+          <ErrorText message={error} />
+
+          {!hasVehicle ? (
+            <Card>
+              <View className="gap-3">
+                <View className="flex-row items-center gap-3">
+                  <View className="h-10 w-10 items-center justify-center rounded-full bg-surface-sunken">
+                    <Ionicons name="car-outline" size={19} color="#0D0D0D" />
+                  </View>
+                  <View className="flex-1">
+                    <Text className="text-[15px] font-bold text-ink">{t('vehicle')}</Text>
+                    <Text className="text-[13px] text-muted">{t('saveProfile')}</Text>
+                  </View>
+                </View>
+                <Button
+                  label={t('saveProfile')}
+                  onPress={() => { router.push('/(driver)/vehicle') }}
+                />
+              </View>
+            </Card>
+          ) : null}
+
+          {hasVehicle && !isApproved ? (
+            <View className="flex-row items-center gap-2 rounded-tile bg-amber-50 px-3 py-3">
+              <Ionicons name="time-outline" size={17} color="#B45309" />
+              <Text className="flex-1 text-[13px] text-warning">
+                {t('statusRequested')}
+              </Text>
+            </View>
+          ) : null}
+
+          {activeTrip ? (
+            <Button
+              label={t('activeTrip')}
+              size="lg"
+              onPress={() => { router.push('/(driver)/active') }}
+            />
+          ) : (
+            <Button
+              label={isOnline ? t('goOffline') : t('goOnline')}
+              size="lg"
+              variant={isOnline ? 'outline' : 'primary'}
+              loading={loading}
+              disabled={!hasVehicle || !isApproved}
+              onPress={() => { void toggleOnline() }}
+            />
+          )}
+
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => { router.push('/(driver)/vehicle') }}
+            className="flex-row items-center justify-between rounded-card border border-line px-4 py-3.5"
+          >
+            <View className="flex-row items-center gap-3">
+              <Ionicons name="car-sport-outline" size={18} color="#0D0D0D" />
+              <Text className="text-[15px] font-medium text-ink">{t('vehicle')}</Text>
+            </View>
+            <Text className="text-[13px] text-muted">{profile?.plateNumber ?? '—'}</Text>
+          </Pressable>
+        </View>
+      </BottomSheet>
     </View>
   )
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F8FAFC',
-  },
-  map: {
-    flex: 1,
-  },
-  panel: {
-    padding: 16,
-    gap: 12,
-    backgroundColor: '#FFFFFF',
-    borderTopWidth: 1,
-    borderTopColor: '#E2E8F0',
-  },
-  heading: { fontSize: 22, fontWeight: '900', color: '#0F172A' },
-  meta: { color: '#475569' },
-  sectionLabel: { color: '#475569', fontSize: 14, fontWeight: '600' },
-  tierRow: { flexDirection: 'row', gap: 10 },
-  tierButton: {
-    flex: 1,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    paddingVertical: 10,
-    alignItems: 'center',
-  },
-  tierButtonActive: {
-    borderColor: '#15803D',
-    backgroundColor: '#DCFCE7',
-  },
-  tierButtonText: { color: '#0F172A', fontWeight: '800' },
-  tierButtonTextActive: { color: '#15803D' },
-  input: {
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    backgroundColor: '#FFFFFF',
-  },
-  message: {
-    color: '#334155',
-  },
-})

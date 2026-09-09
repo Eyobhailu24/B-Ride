@@ -1,245 +1,194 @@
-import { router } from 'expo-router'
-import { useState } from 'react'
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native'
-import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps'
+import { Ionicons } from '@expo/vector-icons'
+import { router, useFocusEffect } from 'expo-router'
+import { useCallback, useRef, useState } from 'react'
+import { Platform, Pressable, Text, View } from 'react-native'
+import MapView, { PROVIDER_GOOGLE } from 'react-native-maps'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { ConnectionBanner } from '../../components/ConnectionBanner'
-import { LanguageToggle } from '../../components/LanguageToggle'
-import { PrimaryButton } from '../../components/PrimaryButton'
-import { getCurrentCoordinates } from '../../hooks/use-location'
+import { PlacePin, VehicleMarker } from '../../components/map/Markers'
+import { BottomSheet, Card, ErrorText, ListRow } from '../../components/ui'
 import { useI18n } from '../../hooks/use-i18n'
+import { getCurrentCoordinates } from '../../hooks/use-location'
 import { useNearbyDrivers } from '../../hooks/use-nearby-drivers'
 import { BISHOFTU_REGION } from '../../lib/constants'
+import { describeCoordinate, isUsableCoordinate, type Coordinates } from '../../lib/geo'
+import { MAP_STYLE } from '../../lib/map-style'
 import { useAuthStore } from '../../store/auth-store'
 import { useBookingStore } from '../../store/booking-store'
-import type { Trip } from '../../types/trip'
+import { useTripStore } from '../../store/trip-store'
 
 export default function RiderHomeScreen(): React.JSX.Element {
   const { t } = useI18n()
-  const logout = useAuthStore((state) => state.logout)
-  const [pickup, setPickup] = useState(BISHOFTU_REGION)
-  const [dropoff, setDropoff] = useState({
-    latitude: 8.7622,
-    longitude: 38.9884,
-  })
-  const [serviceTier, setServiceTier] = useState<Trip['serviceTier']>('basic')
-  const [paymentMethod, setPaymentMethod] = useState<Trip['paymentMethod']>('cash')
+  const insets = useSafeAreaInsets()
+  const mapRef = useRef<MapView>(null)
+
+  const user = useAuthStore((state) => state.user)
+  const activeTrip = useTripStore((state) => state.activeTrip)
+
+  const pickupLat = useBookingStore((state) => state.pickupLat)
+  const pickupLng = useBookingStore((state) => state.pickupLng)
+  const pickupAddress = useBookingStore((state) => state.pickupAddress)
   const setBooking = useBookingStore((state) => state.setBooking)
+  const serviceTier = useBookingStore((state) => state.serviceTier)
+  const paymentMethod = useBookingStore((state) => state.paymentMethod)
 
   const [error, setError] = useState<string | null>(null)
+  const [locating, setLocating] = useState(false)
 
-  const { drivers } = useNearbyDrivers(
-    { lat: pickup.latitude, lng: pickup.longitude },
-    serviceTier,
-    true,
+  const pickup: Coordinates = { lat: pickupLat, lng: pickupLng }
+  const { drivers } = useNearbyDrivers(pickup, serviceTier, true)
+
+  const applyPickup = useCallback(
+    async (coords: Coordinates): Promise<void> => {
+      const address = await describeCoordinate(coords)
+
+      setBooking({
+        pickupLat: coords.lat,
+        pickupLng: coords.lng,
+        pickupAddress: address,
+        dropLat: useBookingStore.getState().dropLat,
+        dropLng: useBookingStore.getState().dropLng,
+        dropAddress: useBookingStore.getState().dropAddress,
+        serviceTier,
+        paymentMethod,
+      })
+
+      mapRef.current?.animateToRegion(
+        { ...BISHOFTU_REGION, latitude: coords.lat, longitude: coords.lng },
+        450,
+      )
+    },
+    [paymentMethod, serviceTier, setBooking],
   )
 
-  const handleUseCurrentLocation = async (): Promise<void> => {
-    const coords = await getCurrentCoordinates()
+  const locateMe = useCallback(async (): Promise<void> => {
+    setError(null)
+    setLocating(true)
 
-    if (!coords) {
-      setError(t('invalidPhone'))
-      return
+    try {
+      const coords = await getCurrentCoordinates()
+
+      // A device with no fix reports 0,0. Passing that on produces an
+      // unroutable quote, so surface it here instead.
+      if (!isUsableCoordinate(coords)) {
+        setError(t('couldNotGetLocation'))
+        return
+      }
+
+      await applyPickup(coords)
+    } finally {
+      setLocating(false)
     }
+  }, [applyPickup, t])
 
-    setPickup({
-      ...BISHOFTU_REGION,
-      latitude: coords.lat,
-      longitude: coords.lng,
-    })
-    setError(null)
-  }
-
-  const handleContinueToOptions = (): void => {
-    setError(null)
-    setBooking({
-      pickupLat: pickup.latitude,
-      pickupLng: pickup.longitude,
-      dropLat: dropoff.latitude,
-      dropLng: dropoff.longitude,
-      serviceTier,
-      paymentMethod,
-    })
-    router.push('/(rider)/options')
-  }
+  // Re-centre on the rider whenever the tab regains focus.
+  useFocusEffect(
+    useCallback(() => {
+      void locateMe()
+    }, [locateMe]),
+  )
 
   return (
-    <View style={styles.container}>
-      <ConnectionBanner />
-
+    <View className="flex-1 bg-surface">
       <MapView
-        style={styles.map}
+        ref={mapRef}
+        style={{ flex: 1 }}
         provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
-        initialRegion={{
-          latitude: pickup.latitude,
-          longitude: pickup.longitude,
-          latitudeDelta: 0.05,
-          longitudeDelta: 0.05,
-        }}
+        customMapStyle={MAP_STYLE}
+        initialRegion={{ ...BISHOFTU_REGION, latitude: pickupLat, longitude: pickupLng }}
+        showsMyLocationButton={false}
+        showsCompass={false}
+        toolbarEnabled={false}
       >
-        <Marker coordinate={pickup} title={t('pickup')} pinColor="#15803D" />
-        <Marker coordinate={dropoff} title={t('dropoff')} pinColor="#DC2626" />
-        {drivers.map((driver) => {
-          const pinColor = driver.serviceTier === 'basic'
-            ? '#15803D'
-            : (driver.serviceTier === 'economy' ? '#D97706' : '#2563EB')
+        <PlacePin
+          identifier="pickup"
+          variant="pickup"
+          coordinate={{ latitude: pickupLat, longitude: pickupLng }}
+        />
 
-          return (
-            <Marker
-              key={driver.driverId}
-              coordinate={{ latitude: driver.lat, longitude: driver.lng }}
-              pinColor={pinColor}
-              rotation={driver.bearing}
-              title={driver.vehicleType}
-            />
-          )
-        })}
+        {drivers.map((driver) => (
+          <VehicleMarker
+            key={driver.driverId}
+            identifier={driver.driverId}
+            coordinate={{ latitude: driver.lat, longitude: driver.lng }}
+            bearing={driver.bearing}
+            vehicleType={driver.vehicleType}
+          />
+        ))}
       </MapView>
 
-      <View style={styles.panel}>
-        <LanguageToggle />
-        <Text style={styles.heading}>{t('whereTo')}</Text>
-        <Text style={styles.meta}>
-          {t('pickup')}: {pickup.latitude.toFixed(4)}, {pickup.longitude.toFixed(4)}
-        </Text>
-        <Text style={styles.meta}>
-          {t('dropoff')}: {dropoff.latitude.toFixed(4)}, {dropoff.longitude.toFixed(4)}
-        </Text>
-
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-
-        <PrimaryButton
-          label={t('useCurrentLocation')}
-          onPress={() => { void handleUseCurrentLocation() }}
-        />
-
-        <View style={styles.section}>
-          <Text style={styles.sectionLabel}>{t('serviceTier')}</Text>
-          <View style={styles.tierRow}>
-            {(['basic', 'economy', 'premium'] as const).map((tier) => (
-              <Pressable
-                key={tier}
-                style={[
-                  styles.tierButton,
-                  serviceTier === tier ? styles.tierButtonActive : null,
-                ]}
-                onPress={() => { setServiceTier(tier) }}
-              >
-                <Text style={[
-                  styles.tierButtonText,
-                  serviceTier === tier ? styles.tierButtonTextActive : null,
-                ]}>
-                  {t(tier)}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-        </View>
-
-        <View style={styles.section}>
-          <Text style={styles.sectionLabel}>{t('paymentMethod')}</Text>
-          <View style={styles.tierRow}>
-            <Pressable
-              style={[styles.tierButton, paymentMethod === 'cash' ? styles.tierButtonActive : null]}
-              onPress={() => { setPaymentMethod('cash') }}
-            >
-              <Text style={[
-                styles.tierButtonText,
-                paymentMethod === 'cash' ? styles.tierButtonTextActive : null,
-              ]}>
-                {t('cash')}
-              </Text>
-            </Pressable>
-            <Pressable
-              style={[styles.tierButton, paymentMethod === 'telebirr' ? styles.tierButtonActive : null]}
-              onPress={() => { setPaymentMethod('telebirr') }}
-            >
-              <Text style={[
-                styles.tierButtonText,
-                paymentMethod === 'telebirr' ? styles.tierButtonTextActive : null,
-              ]}>
-                {t('telebirr')}
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-
-        <PrimaryButton
-          label={t('bookRide')}
-          onPress={() => { handleContinueToOptions() }}
-        />
-        <PrimaryButton
-          label={t('tripHistory')}
-          onPress={() => { router.push('/(rider)/history') }}
-        />
-        <PrimaryButton
-          label={t('profile')}
-          onPress={() => { router.push('/(shared)/profile') }}
-        />
-        <PrimaryButton
-          label={t('logout')}
-          onPress={() => { void logout().then(() => { router.replace('/(auth)/phone') }) }}
-        />
+      <View
+        className="absolute left-0 right-0"
+        style={{ top: insets.top }}
+        pointerEvents="box-none"
+      >
+        <ConnectionBanner />
       </View>
+
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => { void locateMe() }}
+        className="absolute right-5 h-11 w-11 items-center justify-center rounded-full bg-surface shadow-md"
+        style={{ bottom: '38%' }}
+      >
+        <Ionicons
+          name={locating ? 'ellipsis-horizontal' : 'locate'}
+          size={20}
+          color="#0D0D0D"
+        />
+      </Pressable>
+
+      <BottomSheet snapPoints={[0.34, 0.7]}>
+        <View className="gap-4 pt-1">
+          <Text className="text-title font-black text-ink">
+            {user?.name
+              ? `${t('whereTo')}`
+              : t('whereTo')}
+          </Text>
+
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => { router.push('/(rider)/destination') }}
+            className="flex-row items-center gap-3 rounded-tile bg-surface-sunken px-4 py-4"
+          >
+            <Ionicons name="search" size={19} color="#0D0D0D" />
+            <Text className="flex-1 text-base font-medium text-muted">
+              {t('setDestination')}
+            </Text>
+            <Ionicons name="chevron-forward" size={18} color="#9A9AA2" />
+          </Pressable>
+
+          <ErrorText message={error} />
+
+          {activeTrip ? (
+            <Card onPress={() => { router.push('/(rider)/trip') }}>
+              <View className="flex-row items-center gap-3">
+                <View className="h-10 w-10 items-center justify-center rounded-full bg-brand-100">
+                  <Ionicons name="navigate" size={18} color="#15803D" />
+                </View>
+                <View className="flex-1">
+                  <Text className="text-base font-semibold text-ink">
+                    {t('activeTrip')}
+                  </Text>
+                  <Text className="text-[13px] text-muted">{t('statusRequested')}</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color="#9A9AA2" />
+              </View>
+            </Card>
+          ) : null}
+
+          <View className="rounded-card border border-line">
+            <View className="px-4">
+              <ListRow
+                icon="navigate-circle-outline"
+                title={t('useCurrentLocation')}
+                subtitle={pickupAddress ?? `${pickupLat.toFixed(4)}, ${pickupLng.toFixed(4)}`}
+                onPress={() => { void locateMe() }}
+              />
+            </View>
+          </View>
+        </View>
+      </BottomSheet>
     </View>
   )
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F8FAFC',
-  },
-  map: {
-    flex: 1,
-  },
-  panel: {
-    padding: 16,
-    gap: 10,
-    backgroundColor: '#FFFFFF',
-    borderTopWidth: 1,
-    borderTopColor: '#E2E8F0',
-  },
-  section: {
-    gap: 6,
-  },
-  sectionLabel: {
-    color: '#475569',
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  tierRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  tierButton: {
-    flex: 1,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    paddingVertical: 10,
-    alignItems: 'center',
-  },
-  tierButtonActive: {
-    borderColor: '#15803D',
-    backgroundColor: '#DCFCE7',
-  },
-  tierButtonText: {
-    color: '#0F172A',
-    fontWeight: '800',
-  },
-  tierButtonTextActive: {
-    color: '#15803D',
-  },
-  heading: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#0F172A',
-  },
-  meta: {
-    color: '#475569',
-  },
-  error: {
-    color: '#DC2626',
-  },
-})

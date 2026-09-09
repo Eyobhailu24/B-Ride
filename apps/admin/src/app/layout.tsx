@@ -21,10 +21,12 @@ export default function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode
-}>) {
+}>): React.JSX.Element {
   return (
+    /* Colours come from the tokens in globals.css rather than being hardcoded
+       here, so the theme toggle can switch them at runtime. */
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
-      <body className="min-h-full bg-slate-950 text-slate-100">{children}</body>
+      <body className="min-h-full">{children}</body>
     </html>
   )
 }

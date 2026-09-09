@@ -1,9 +1,12 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { useState } from 'react'
-import { apiRequest, saveAuth } from '../../lib/api'
-import { verifyAdminOtp } from '../../lib/auth'
+import { useEffect, useState } from 'react'
+import { Button, Card, ErrorNotice, Input } from '../../components/ui'
+import { ApiError, getAccessToken, saveAuth } from '../../lib/api'
+import { requestAdminOtp, verifyAdminOtp } from '../../lib/auth'
+
+const RESEND_SECONDS = 30
 
 export default function LoginPage(): React.JSX.Element {
   const router = useRouter()
@@ -12,8 +15,26 @@ export default function LoginPage(): React.JSX.Element {
   const [code, setCode] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const [secondsLeft, setSecondsLeft] = useState(0)
 
   const phone = `+251${phoneDigits}`
+
+  // Already signed in: skip the form entirely. The old page had no such
+  // guard, so an authenticated admin could land back on the login screen.
+  useEffect(() => {
+    if (getAccessToken()) {
+      router.replace('/dashboard')
+    }
+  }, [router])
+
+  useEffect(() => {
+    if (secondsLeft <= 0) {
+      return
+    }
+
+    const timer = setTimeout(() => { setSecondsLeft((value) => value - 1) }, 1000)
+    return () => { clearTimeout(timer) }
+  }, [secondsLeft])
 
   const sendOtp = async (): Promise<void> => {
     setError(null)
@@ -25,12 +46,20 @@ export default function LoginPage(): React.JSX.Element {
 
     try {
       setLoading(true)
-      await apiRequest('/auth/otp/request', {
-        method: 'POST',
-        body: JSON.stringify({ phone }),
-      })
+      await requestAdminOtp(phone)
       setStep('otp')
+      setSecondsLeft(RESEND_SECONDS)
     } catch (requestError) {
+      if (requestError instanceof ApiError && requestError.status === 404) {
+        setError('No account found for this number')
+        return
+      }
+
+      if (requestError instanceof ApiError && requestError.status === 429) {
+        setError('Too many code requests. Try again later.')
+        return
+      }
+
       setError(requestError instanceof Error ? requestError.message : 'Failed to send OTP')
     } finally {
       setLoading(false)
@@ -39,6 +68,11 @@ export default function LoginPage(): React.JSX.Element {
 
   const verifyOtp = async (): Promise<void> => {
     setError(null)
+
+    if (!/^[0-9]{6}$/.test(code)) {
+      setError('Enter the 6-digit code')
+      return
+    }
 
     try {
       setLoading(true)
@@ -54,51 +88,84 @@ export default function LoginPage(): React.JSX.Element {
 
   return (
     <div className="flex min-h-screen items-center justify-center px-6">
-      <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-8 shadow-xl">
-        <h1 className="text-2xl font-bold">Admin login</h1>
-        <p className="mt-2 text-sm text-slate-400">Sign in with an admin phone number</p>
-
-        {step === 'phone' ? (
-          <div className="mt-6 space-y-4">
-            <div className="flex items-center gap-2">
-              <span className="text-lg font-semibold">+251</span>
-              <input
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3"
-                placeholder="911234567"
-                value={phoneDigits}
-                onChange={(event) => { setPhoneDigits(event.target.value) }}
-              />
-            </div>
-            <button
-              type="button"
-              className="w-full rounded-xl bg-emerald-600 px-4 py-3 font-semibold hover:bg-emerald-500 disabled:opacity-50"
-              disabled={loading}
-              onClick={() => { void sendOtp() }}
-            >
-              {loading ? 'Sending...' : 'Send OTP'}
-            </button>
+      <Card className="w-full max-w-md p-8">
+        <div className="mb-6 flex items-center gap-2">
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-ink text-sm font-black text-surface">
+            B
+          </span>
+          <div>
+            <h1 className="text-lg font-bold">Admin</h1>
+            <p className="text-sm text-muted">Sign in with an admin phone number</p>
           </div>
-        ) : (
-          <div className="mt-6 space-y-4">
-            <input
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-center text-2xl tracking-[0.5em]"
-              placeholder="123456"
-              value={code}
-              onChange={(event) => { setCode(event.target.value) }}
+        </div>
+
+        <ErrorNotice message={error} />
+
+        {/* A real form element so Enter submits, which the previous version
+            did not support. */}
+        <form
+          onSubmit={(event) => {
+            event.preventDefault()
+            void (step === 'phone' ? sendOtp() : verifyOtp())
+          }}
+          className="flex flex-col gap-4"
+        >
+          {step === 'phone' ? (
+            <Input
+              label="Phone number"
+              prefix="+251"
+              value={phoneDigits}
+              onChange={(value) => { setPhoneDigits(value.replace(/[^0-9]/g, '')) }}
+              placeholder="911234567"
+              inputMode="numeric"
+              maxLength={9}
+              autoFocus
             />
+          ) : (
+            <Input
+              label="Verification code"
+              value={code}
+              onChange={(value) => { setCode(value.replace(/[^0-9]/g, '')) }}
+              placeholder="123456"
+              inputMode="numeric"
+              maxLength={6}
+              className="text-center text-xl tracking-[0.4em]"
+              autoFocus
+            />
+          )}
+
+          <Button
+            type="submit"
+            label={step === 'phone' ? 'Send code' : 'Verify'}
+            loading={loading}
+            fullWidth
+          />
+        </form>
+
+        {step === 'otp' ? (
+          <div className="mt-4 flex items-center justify-between text-sm">
             <button
               type="button"
-              className="w-full rounded-xl bg-emerald-600 px-4 py-3 font-semibold hover:bg-emerald-500 disabled:opacity-50"
-              disabled={loading}
-              onClick={() => { void verifyOtp() }}
+              onClick={() => { setStep('phone'); setCode(''); setError(null) }}
+              className="font-medium text-muted underline"
             >
-              {loading ? 'Verifying...' : 'Verify OTP'}
+              Change number
             </button>
-          </div>
-        )}
 
-        {error ? <p className="mt-4 text-sm text-red-400">{error}</p> : null}
-      </div>
+            {secondsLeft > 0 ? (
+              <span className="text-muted">Resend in {secondsLeft}s</span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => { void sendOtp() }}
+                className="font-medium underline"
+              >
+                Resend code
+              </button>
+            )}
+          </div>
+        ) : null}
+      </Card>
     </div>
   )
 }
