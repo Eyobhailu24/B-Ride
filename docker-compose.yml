@@ -1,6 +1,9 @@
 services:
   postgres:
     image: postgis/postgis:16-3.4
+    # Comes back automatically whenever Docker Desktop starts, so the backend
+    # is not left throwing ECONNREFUSED after a reboot.
+    restart: unless-stopped
     environment:
       POSTGRES_DB: bishoftu_ride
       POSTGRES_USER: dev
@@ -9,16 +12,29 @@ services:
       # Host 5433 -> container 5432: a native Windows PostgreSQL service
       # already owns host port 5432 on this machine.
       - '5433:5432'
+    volumes:
+      # Without a named volume the database lives in the container's writable
+      # layer, so `docker compose down` would silently destroy it.
+      - postgres-data:/var/lib/postgresql/data
 
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
     ports:
       - '6379:6379'
 
+  # Not started by default: it needs a preprocessed Ethiopia extract in
+  # ./osrm-data and exits immediately without one. Start it explicitly with
+  # `docker compose up -d osrm` once that data exists, and point OSRM_URL at
+  # http://localhost:5000. Until then the backend uses the public demo server.
   osrm:
     image: osrm/osrm-backend
+    profiles: ['osrm']
     volumes:
       - ./osrm-data:/data
     command: osrm-routed --algorithm mld /data/ethiopia-latest.osrm
     ports:
       - '5000:5000'
+
+volumes:
+  postgres-data:
